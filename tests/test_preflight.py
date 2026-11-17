@@ -1515,7 +1515,7 @@ class TestWorkIqTokenScopes:
                 f"{WORD_AUDIENCE}/.default": "Tools.ListInvoke.All",
                 f"{TOOLS_AUDIENCE}/.default": (
                     "McpServers.Excel.All McpServers.OneDriveSharepoint.All "
-                    "McpServersMetadata.Read.All"
+                    "McpServers.Mail.All McpServersMetadata.Read.All"
                 ),
             }[resource_scope]
             return _jwt({"scp": scopes})
@@ -1541,7 +1541,10 @@ class TestWorkIqTokenScopes:
             acquire=lambda config, *, resource_scope: token,
         )
         tools = next(item for item in results if item["audience"] == TOOLS_AUDIENCE)
-        assert tools["ok"] is False and tools["missing"] == ["McpServers.OneDriveSharepoint.All"]
+        assert tools["ok"] is False and tools["missing"] == [
+            "McpServers.OneDriveSharepoint.All",
+            "McpServers.Mail.All",
+        ]
         assert token not in json.dumps(results)
 
     def test_not_consented_yet_is_a_result_not_a_crash(self, tmp_path: Path) -> None:
@@ -1573,7 +1576,7 @@ class TestWorkIqDiagnosis:
             return _jwt(
                 {
                     "scp": "Tools.ListInvoke.All McpServers.Excel.All "
-                    "McpServers.OneDriveSharepoint.All"
+                    "McpServers.OneDriveSharepoint.All McpServers.Mail.All"
                 }
             )
 

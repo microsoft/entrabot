@@ -91,7 +91,7 @@ def test_creates_missing_resource_sps_and_blueprint_grants() -> None:
             "consentType": "AllPrincipals",
             "resourceId": f"sp-{module.A365_AGENT_TOOLS_APP_ID[:4]}",
             "scope": (
-                "McpServers.Excel.All McpServers.OneDriveSharepoint.All "
+                "McpServers.Excel.All McpServers.Mail.All McpServers.OneDriveSharepoint.All "
                 "McpServersMetadata.Read.All"
             ),
         },
@@ -139,7 +139,7 @@ def test_patches_existing_grant_when_scope_is_missing() -> None:
     assert patch_bodies == [
         {
             "scope": (
-                "McpServers.Excel.All McpServers.OneDriveSharepoint.All "
+                "McpServers.Excel.All McpServers.Mail.All McpServers.OneDriveSharepoint.All "
                 "McpServersMetadata.Read.All Old.Scope"
             )
         },
@@ -149,6 +149,7 @@ def test_patches_existing_grant_when_scope_is_missing() -> None:
 AGENT_TOOLS_SCOPES = {
     "McpServers.OneDriveSharepoint.All",
     "McpServers.Excel.All",
+    "McpServers.Mail.All",
     "McpServersMetadata.Read.All",
 }
 
@@ -521,6 +522,7 @@ def test_each_resource_gets_a_least_privilege_entry() -> None:
             "inheritableScopes": _enumerated(
                 "McpServers.OneDriveSharepoint.All",
                 "McpServers.Excel.All",
+                "McpServers.Mail.All",
                 "McpServersMetadata.Read.All",
             ),
             "inheritableRoles": {"@odata.type": "#microsoft.graph.noRoles", "kind": "none"},
@@ -619,6 +621,7 @@ def test_an_enumerated_entry_is_widened_never_narrowed() -> None:
             "Someone.Else.Needs",
             "McpServers.Excel.All",
             "McpServers.OneDriveSharepoint.All",
+            "McpServers.Mail.All",
             "McpServersMetadata.Read.All",
         )
     }  # and its roles are not touched

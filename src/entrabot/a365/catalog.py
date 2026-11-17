@@ -21,7 +21,8 @@ DATAVERSE_SERVER_NAME = "mcp_DataverseTools"
 TEAMS_SERVER_NAME = "mcp_TeamsServer"
 
 # The resource apps the agent asks tokens for (the manifest's "audience"): the Agent 365 Tools
-# app serves the OneDrive/SharePoint and Excel servers, and Word has an app of its own.
+# app serves the OneDrive/SharePoint, Excel, Mail and Calendar servers, and Word has an app of
+# its own.
 AGENT_365_TOOLS_APP_ID = "ea9ffc3e-8a23-4a7d-836d-234d7c7565c1"
 WORK_IQ_WORD_APP_ID = "c2d0c2b6-8013-4346-9f8b-b81d3b754a29"
 PUBLISHER = "Microsoft"
@@ -55,6 +56,8 @@ def _server(
 _SERVERS: dict[str, WorkIqServer] = {
     # Word, Excel and OneDrive/SharePoint: the scope and audience Microsoft's Agent 365 tool
     # writes into ToolingManifest.json for a working agent. Setup writes the same.
+    # Mail and Calendar: the scope and audience the Agent 365 discovery endpoint
+    # (agents/discoverToolServers) reports for a live tenant.
     WORD_SERVER_NAME: _server(
         WORD_SERVER_NAME,
         "Work IQ Word",
@@ -67,11 +70,17 @@ _SERVERS: dict[str, WorkIqServer] = {
         "McpServers.Excel.All",
         audience=AGENT_365_TOOLS_APP_ID,
     ),
-    MAIL_SERVER_NAME: _server(MAIL_SERVER_NAME, "Work IQ Mail", "McpServers.Mail.All"),
+    MAIL_SERVER_NAME: _server(
+        MAIL_SERVER_NAME,
+        "Work IQ Mail",
+        "McpServers.Mail.All",
+        audience=AGENT_365_TOOLS_APP_ID,
+    ),
     CALENDAR_SERVER_NAME: _server(
         CALENDAR_SERVER_NAME,
         "Work IQ Calendar",
-        "Tools.ListInvoke.All",
+        "McpServers.Calendar.All",
+        audience=AGENT_365_TOOLS_APP_ID,
     ),
     ODSP_SERVER_NAME: _server(
         ODSP_SERVER_NAME,
@@ -122,8 +131,9 @@ def list_servers() -> list[WorkIqServer]:
     return list(_SERVERS.values())
 
 
-# The servers setup switches on for Word, Excel and OneDrive files, in the order it writes them.
-SETUP_SERVER_NAMES = (WORD_SERVER_NAME, ODSP_SERVER_NAME, EXCEL_SERVER_NAME)
+# The servers setup switches on for Word, Excel and OneDrive files and Mail, in the order it
+# writes them.
+SETUP_SERVER_NAMES = (WORD_SERVER_NAME, ODSP_SERVER_NAME, EXCEL_SERVER_NAME, MAIL_SERVER_NAME)
 # Granted to the Blueprint beyond the servers' own scopes, as Microsoft's tool grants it: the
 # metadata scope of the Agent 365 Tools app.
 _EXTRA_GRANTED_SCOPES: dict[str, tuple[str, ...]] = {
@@ -151,9 +161,14 @@ def manifest_entry(server: WorkIqServer) -> dict[str, str]:
 
 
 def needed_scopes() -> dict[str, tuple[str, ...]]:
-    """For each audience, the scopes the agent's token must carry for setup's servers."""
+    """For each audience, the scopes the agent's token must carry for setup's servers.
+
+    Raises :class:`ValueError` for a server with no known audience, rather than granting on a
+    resource app of ``""``."""
     needed: dict[str, list[str]] = {}
     for server in setup_servers():
+        if not server.audience:
+            raise ValueError(f"Work IQ server {server.server_name} has no known audience")
         scopes = needed.setdefault(server.audience, [])
         if server.scope not in scopes:
             scopes.append(server.scope)

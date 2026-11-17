@@ -106,7 +106,7 @@ class TestTheManifest:
         write_manifest(path)
         written = json.loads(path.read_text("utf-8"))
         assert written["other"] is True
-        assert written["mcpServers"] == [theirs, OURS[0], OURS[1], OURS[2]]  # no duplicate
+        assert written["mcpServers"] == [theirs, *OURS]  # no duplicate
 
     def test_a_manifest_with_a_byte_order_mark_is_read(self, tmp_path: Path) -> None:
         path = tmp_path / "ToolingManifest.json"

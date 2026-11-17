@@ -265,3 +265,18 @@ def test_load_manifest_reports_a_file_that_is_not_utf8(tmp_path: Path) -> None:
         load_manifest(path)
 
     assert str(path) in str(exc_info.value)
+
+
+def test_load_manifest_reads_the_mail_entry_setup_writes(tmp_path: Path) -> None:
+    from entrabot.a365.catalog import MAIL_SERVER_NAME, get_server, manifest_entry
+
+    path = _write_manifest(
+        tmp_path / "ToolingManifest.json",
+        {"mcpServers": [manifest_entry(get_server(MAIL_SERVER_NAME))]},
+    )
+
+    server = load_manifest(path).require_server(MAIL_SERVER_NAME)
+
+    assert server.url == "https://agent365.svc.cloud.microsoft/agents/servers/mcp_MailTools"
+    assert server.scope == "McpServers.Mail.All"
+    assert server.audience == "ea9ffc3e-8a23-4a7d-836d-234d7c7565c1"

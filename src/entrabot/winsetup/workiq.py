@@ -4,9 +4,9 @@ Setup switches them on by itself, with no Agent 365 CLI, no .NET, no PowerShell 
 Windows sign-in window, so it works over SSH and unattended. It does what the CLI's commands
 did, in three steps:
 
-1. Write the three Work IQ servers into the project's ``ToolingManifest.json``, as
-   ``a365 develop add-mcp-servers`` did, from the package's catalog
-   (:mod:`entrabot.a365.catalog`). Entries setup does not own are kept.
+1. Write the Work IQ servers (Word, OneDrive/SharePoint, Excel and Mail) into the project's
+   ``ToolingManifest.json``, as ``a365 develop add-mcp-servers`` did, from the package's
+   catalog (:mod:`entrabot.a365.catalog`). Entries setup does not own are kept.
 2. Run ``scripts/ensure_a365_work_iq_permissions.py`` with the setup (Provisioner) credential:
    the OAuth2 grants and the Blueprint's inheritable permissions, which is what
    ``a365 setup permissions mcp`` did. (``a365 setup requirements`` only checked the CLI's own
@@ -158,7 +158,7 @@ def configure_work_iq(
     saved = _saved(manifest)
     try:
         write_manifest(manifest)
-        console.ok(f"Listed the Word, Excel and OneDrive tools for the agent ({MANIFEST})")
+        console.ok(f"Listed the Word, Excel, OneDrive and Mail tools for the agent ({MANIFEST})")
         granted = helpers.script(
             PERMISSIONS_SCRIPT,
             ["--blueprint-app-id", blueprint_app_id],

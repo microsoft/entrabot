@@ -55,8 +55,8 @@ It does not replace Entrabot's own audit log.
 ## `ToolingManifest.json` is authoritative
 
 The Agent 365 CLI (`a365 develop add-mcp-servers`) generates
-`ToolingManifest.json`. Setup, on Windows, macOS and Linux, writes the same three
-entries (Word, Excel and OneDrive/SharePoint) itself, without the CLI, from the
+`ToolingManifest.json`. Setup, on Windows, macOS and Linux, writes the same
+entries (Word, Excel and OneDrive/SharePoint, plus Mail) itself, without the CLI, from the
 package's catalog (`src/entrabot/a365/catalog.py`), and keeps any other entries
 in the file. The manifest supplies each server's URL, audience, and scope. Runtime
 code prefers that manifest over documented values because catalog metadata
@@ -180,6 +180,18 @@ Blueprint's grant on the Agent 365 Tools resource and to the Blueprint's
 inheritable permissions for it. Until that scope is granted, calls to the
 server return `403`. Setup does not run the Agent 365 CLI on any system, so it
 needs neither PowerShell 7 nor the .NET SDK.
+
+### Mail setup
+
+Setup also adds `mcp_MailTools` to `ToolingManifest.json`, with the scope and
+audience the Agent 365 discovery endpoint (`agents/discoverToolServers`) reports:
+`McpServers.Mail.All` on the Agent 365 Tools app
+(`ea9ffc3e-8a23-4a7d-836d-234d7c7565c1`). The permission script grants that scope
+the same way as Excel's. Without it, `tools/list` on the server returns `403`
+("Scope 'McpServers.Mail.All' is not present in the request"). Entrabot has no
+Mail tools built on this server yet; its email tools still use Microsoft Graph.
+The catalog also lists `mcp_CalendarTools` (`McpServers.Calendar.All`, same
+audience), but setup does not grant it.
 
 ## Authentication
 

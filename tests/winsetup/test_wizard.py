@@ -2265,6 +2265,7 @@ class TestMoreChoices:
             "mcp_WordServer",
             "mcp_ODSPRemoteServer",
             "mcp_ExcelServer",
+            "mcp_MailTools",
         ]
         assert not (world.root / "a365.config.json").exists()
         (permissions,) = world.ran("ensure_a365_work_iq_permissions.py")
