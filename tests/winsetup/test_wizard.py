@@ -199,6 +199,10 @@ class Scenario:
         root = self.root
         (root / "scripts").mkdir(parents=True)
         shutil.copy(REPO_ROOT / "scripts" / "mcp_config.py", root / "scripts" / "mcp_config.py")
+        # mcp_config.py imports this module from its own folder.
+        shutil.copy(
+            REPO_ROOT / "scripts" / "script_output.py", root / "scripts" / "script_output.py"
+        )
         (root / "scripts" / "entra_provisioning.py").write_text("", encoding="utf-8")
         (root / "scripts" / "prereqs-windows.ps1").write_text("# helper\n", encoding="utf-8")
         (root / "start-entrabot.cmd").write_text("@echo off\n", encoding="utf-8")

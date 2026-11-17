@@ -204,6 +204,16 @@ class TestInterpreterResolution:
         assert "interp=posix-venv" in result.stderr
 
 
+def _launcher_can_find_python() -> bool:
+    """Whether run-hook.sh would find a Python on PATH. It skips the Microsoft Store
+    placeholders in WindowsApps, so those don't count."""
+    for name in ("python3", "python", "py"):
+        found = shutil.which(name)
+        if found and "WindowsApps" not in found:
+            return True
+    return False
+
+
 @needs_sh
 class TestFailsClosed:
     @pytest.mark.parametrize(
@@ -222,6 +232,10 @@ class TestFailsClosed:
         assert result.returncode == 2
         assert "hook script not found" in result.stderr
 
+    @pytest.mark.skipif(
+        not _launcher_can_find_python(),
+        reason="no Python on PATH for the launcher to find (it then blocks, as it should)",
+    )
     def test_real_interpreter_runs_real_hook(self, tmp_path: Path) -> None:
         # No fake layout: whatever interpreter this platform really has must work.
         # This is the test that proves the launcher on the Windows CI runner (Git Bash).

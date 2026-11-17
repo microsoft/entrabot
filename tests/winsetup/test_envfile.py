@@ -411,7 +411,9 @@ class TestRealWindowsPermissions:
         assert lock_problem(path) is None
 
     def test_the_current_user_has_a_real_sid(self) -> None:
-        assert envfile.current_user_sid().startswith("S-1-5-")
+        # A local or Active Directory account is S-1-5-21-...; an account signed in through
+        # Microsoft Entra ID (an Entra-joined PC) is S-1-12-1-...
+        assert envfile.current_user_sid().startswith(("S-1-5-21-", "S-1-12-1-"))
 
     def test_accounts_come_back_as_numeric_sids_even_when_sddl_has_a_name_for_them(
         self, tmp_path: Path

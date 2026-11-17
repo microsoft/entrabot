@@ -70,7 +70,9 @@ def test_layered_load_merges_global_and_agent(tmp_path, monkeypatch):
     agentdir = tmp_path / "proj"
     monkeypatch.setenv("ENTRABOT_HOME", str(home))
     monkeypatch.setattr(c, "_entrabot_home", lambda: home)
-    for k in list(_combined()):
+    # Also the canonical ENTRABOT_AGENT_UPN, which config prefers over the alias set below;
+    # a real .env on the machine running the tests would otherwise supply it.
+    for k in [*_combined(), "ENTRABOT_AGENT_UPN"]:
         monkeypatch.delenv(k, raising=False)
     # The canonical name wins over the ENTRABOT_AGENT_USER_UPN alias the fixture writes, so
     # a developer's own .env (loaded when entrabot.config is imported) must not supply it.
