@@ -1,0 +1,5 @@
+{
+  "name": "adfc-hooks",
+  "version": "0.1.0",
+  "description": "PoC: fake ADFC (Agentic Data Flow Control) for Entrabot. Checks the Purview label of every Work IQ document read, raises the agent's exposure risk, and blocks external email while the risk is HIGH."
+}

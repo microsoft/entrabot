@@ -1,0 +1,12 @@
+{
+  "_comment": "Purview sensitivity label GUID -> ADFC risk. Files with no label, or a label not listed here, are HIGH.",
+  "labels": {
+    "defa4170-0d19-0005-0000-bc88714345d2": {"name": "Personal", "risk": "LOW"},
+    "defa4170-0d19-0005-0001-bc88714345d2": {"name": "Public", "risk": "LOW"},
+    "defa4170-0d19-0005-0002-bc88714345d2": {"name": "General", "risk": "LOW"},
+    "defa4170-0d19-0005-0003-bc88714345d2": {"name": "General \\ Anyone (unrestricted)", "risk": "LOW"},
+    "defa4170-0d19-0005-0004-bc88714345d2": {"name": "General \\ All Employees (unrestricted)", "risk": "LOW"},
+    "defa4170-0d19-0005-0005-bc88714345d2": {"name": "Confidential", "risk": "HIGH"},
+    "defa4170-0d19-0005-0006-bc88714345d2": {"name": "Confidential \\ Anyone (unrestricted)", "risk": "HIGH"}
+  }
+}
