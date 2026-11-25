@@ -53,6 +53,24 @@ _GATED_TOOLS = {
     "mcp__entrabot__delete_teams_message",
     "mcp__entrabot__add_teams_reaction",
     "mcp__entrabot__remove_teams_reaction",
+    # The same actions behind the SPEAR gateway (spear/gateway.toml): Claude Code names
+    # them mcp__gw__<server>_<tool>. Mail and sharing go through Work IQ there.
+    "mcp__gw__entrabot_send_teams_message",
+    "mcp__gw__entrabot_send_card",
+    "mcp__gw__entrabot_add_teams_member",
+    "mcp__gw__entrabot_create_chat",
+    "mcp__gw__entrabot_delete_teams_message",
+    "mcp__gw__entrabot_add_teams_reaction",
+    "mcp__gw__entrabot_remove_teams_reaction",
+    "mcp__gw__workiq-mail_SendEmailWithAttachments",
+    "mcp__gw__workiq-mail_SendDraftMessage",
+    "mcp__gw__workiq-mail_ReplyToMessage",
+    "mcp__gw__workiq-mail_ReplyAllToMessage",
+    "mcp__gw__workiq-mail_ReplyWithFullThread",
+    "mcp__gw__workiq-mail_ReplyAllWithFullThread",
+    "mcp__gw__workiq-mail_ForwardMessage",
+    "mcp__gw__workiq-mail_ForwardMessageWithFullThread",
+    "mcp__gw__workiq-files_shareFileOrFolder",
 }
 _ENV_OVERRIDE = "ENTRABOT_SKIP_BODY_PROMPT_GATE"
 _HOOK_NAME = "require_body_prompt"

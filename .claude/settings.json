@@ -76,7 +76,7 @@
         ]
       },
       {
-        "matcher": "^mcp__entrabot__(send_email|send_teams_message|send_card|add_teams_member|create_chat|delete_teams_message|add_teams_reaction|remove_teams_reaction)$",
+        "matcher": "^(mcp__entrabot__(send_email|send_teams_message|send_card|add_teams_member|create_chat|delete_teams_message|add_teams_reaction|remove_teams_reaction)|mcp__gw__entrabot_(send_teams_message|send_card|add_teams_member|create_chat|delete_teams_message|add_teams_reaction|remove_teams_reaction)|mcp__gw__workiq-mail_(SendEmailWithAttachments|SendDraftMessage|ReplyToMessage|ReplyAllToMessage|ReplyWithFullThread|ReplyAllWithFullThread|ForwardMessage|ForwardMessageWithFullThread)|mcp__gw__workiq-files_shareFileOrFolder)$",
         "hooks": [
           {
             "type": "command",

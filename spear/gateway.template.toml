@@ -1,0 +1,75 @@
+# SPEAR gateway profile for Entrabot: the model's only route to Microsoft 365.
+#
+# This is the template. spear\configure.py fills in this computer's paths and writes
+# spear\gateway.toml (gitignored). Edit this file, not gateway.toml, then run configure again.
+#
+# Upstreams are the approved routes:
+#   entrabot      Entrabot's tools in the "tools" role: Teams (no Work IQ route yet, the one
+#                 declared exception), Word and Excel (already Work IQ), and tools that touch
+#                 no Microsoft 365 data. The direct-Graph mail and file tools are not served.
+#   workiq-mail   Work IQ Mail, through entrabot-workiq-relay (Agent User token).
+#   workiq-files  Work IQ OneDrive/SharePoint, through entrabot-workiq-relay.
+#
+# This is a local, user-writable development profile, not an enforcement boundary: see the
+# gateway README's "Administrator enforcement" before relying on it. Validate with:
+#   spear-mcp-gateway validate --config spear\gateway.toml
+version = 2
+
+# action-policy comes first: it decides covered email sends with spear\action-policies\
+# before they are forwarded (configured at the end of this file). Results then unwind right to
+# left: Cedar decides, withhold enforces. No llm-sanitize: denied content must not be sent to
+# GitHub Copilot for rewriting.
+stack = ["action-policy", "withhold", "cedar-policy"]
+
+# configure.py --editable-policies sets this true, and reload_policies below: the stats
+# dashboard's editor can then apply delivery and action (email send) policies to the running
+# gateway. Anyone who can reach the dashboard or write this file can then change them.
+unprotected_development_profile = $EDITABLE
+
+[limits]
+max_message_bytes = 67108864
+
+[stats]
+# Recordings in spear\stats\ hold whole tool results, so Microsoft 365 content. Off unless
+# configure.py is run with --record (for this computer's dashboard; spear/stats/ is gitignored).
+record = $RECORD
+
+[middleware.withhold]
+
+[middleware.cedar-policy]
+paths = ["policies"]
+reload_policies = $EDITABLE
+
+[servers.entrabot]
+command = '$ENTRABOT_MCP'
+cwd = '$REPO'
+# wait_for_sponsor_dm and uploads can run long.
+timeout_ms = 600000
+
+[servers.entrabot.env]
+ENTRABOT_ROLE = "tools"
+# Behind the gateway the MCP client is "gw"; Claude Code delivers sponsor replies as pushes.
+ENTRABOT_HOST = "claude-code"
+ENTRABOT_ENV_FILE = '$ENV_FILE'
+ENTRABOT_A365_TOOLING_MANIFEST = '$MANIFEST'
+
+[servers.workiq-mail]
+command = '$WORKIQ_RELAY'
+args = ["--server", "mcp_MailTools"]
+cwd = '$REPO'
+timeout_ms = 180000
+
+[servers.workiq-mail.env]
+ENTRABOT_ENV_FILE = '$ENV_FILE'
+ENTRABOT_A365_TOOLING_MANIFEST = '$MANIFEST'
+
+[servers.workiq-files]
+command = '$WORKIQ_RELAY'
+args = ["--server", "mcp_ODSPRemoteServer"]
+cwd = '$REPO'
+timeout_ms = 180000
+
+[servers.workiq-files.env]
+ENTRABOT_ENV_FILE = '$ENV_FILE'
+ENTRABOT_A365_TOOLING_MANIFEST = '$MANIFEST'
+$ACTION_POLICY_SECTION

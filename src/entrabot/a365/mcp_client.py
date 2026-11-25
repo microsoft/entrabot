@@ -10,6 +10,7 @@ import httpx
 from entrabot.a365.errors import A365ConsentMissingError, A365McpCallError
 
 _MAX_ERROR_DETAIL = 500
+_MAX_LIST_PAGES = 20
 
 
 def _parse_sse_message(text: str) -> dict[str, Any]:
@@ -73,16 +74,76 @@ class WorkIqMcpClient:
         arguments: dict[str, Any],
         token: str,
         scope: str = "",
+        unwrap: bool = True,
     ) -> dict[str, Any]:
-        """Call one tool on a Work IQ MCP server."""
+        """Call one tool on a Work IQ MCP server.
+
+        With ``unwrap`` (the default) a result whose first block is JSON text comes back as
+        that JSON object, for the typed adapters. Without it the MCP result comes back as
+        is, for the Work IQ relay."""
+        result = await self._rpc(
+            endpoint=endpoint,
+            server_name=server_name,
+            label=tool_name,
+            method="tools/call",
+            params={"name": tool_name, "arguments": arguments},
+            token=token,
+            scope=scope,
+        )
+        return _unwrap_tool_result(result) if unwrap else result
+
+    async def list_tools(
+        self,
+        *,
+        endpoint: str,
+        server_name: str,
+        token: str,
+        scope: str = "",
+    ) -> list[dict[str, Any]]:
+        """List a Work IQ MCP server's tools, following ``nextCursor`` pages."""
+        tools: list[dict[str, Any]] = []
+        cursor: str | None = None
+        for _ in range(_MAX_LIST_PAGES):
+            params: dict[str, Any] = {"cursor": cursor} if cursor else {}
+            result = await self._rpc(
+                endpoint=endpoint,
+                server_name=server_name,
+                label="tools/list",
+                method="tools/list",
+                params=params,
+                token=token,
+                scope=scope,
+            )
+            page = result.get("tools")
+            if not isinstance(page, list):
+                raise A365McpCallError(
+                    server_name, "tools/list", "malformed MCP response: missing tools"
+                )
+            tools.extend(item for item in page if isinstance(item, dict))
+            next_cursor = result.get("nextCursor")
+            if not isinstance(next_cursor, str) or not next_cursor:
+                return tools
+            cursor = next_cursor
+        raise A365McpCallError(server_name, "tools/list", "too many pages")
+
+    async def _rpc(
+        self,
+        *,
+        endpoint: str,
+        server_name: str,
+        label: str,
+        method: str,
+        params: dict[str, Any],
+        token: str,
+        scope: str,
+    ) -> dict[str, Any]:
+        """Send one JSON-RPC request and return its ``result`` object, or raise."""
+        tool_name = label
         payload = {
             "jsonrpc": "2.0",
             "id": "entrabot-work-iq-call",
-            "method": "tools/call",
-            "params": {
-                "name": tool_name,
-                "arguments": arguments,
-            },
+            "method": method,
+            "params": params,
         }
         try:
             async with httpx.AsyncClient(
@@ -141,4 +202,4 @@ class WorkIqMcpClient:
         result = body.get("result")
         if not isinstance(result, dict):
             raise A365McpCallError(server_name, tool_name, "malformed MCP response: missing result")
-        return _unwrap_tool_result(result)
+        return result

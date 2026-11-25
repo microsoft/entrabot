@@ -41,10 +41,15 @@ class WorkIqProvider:
         server_name: str,
         tool_name: str,
         arguments: dict[str, Any],
+        unwrap: bool = True,
     ) -> dict[str, Any]:
-        """Call one Work IQ tool by server and tool name."""
+        """Call one Work IQ tool by server and tool name.
+
+        ``unwrap=False`` returns the MCP result as is (for the Work IQ relay)."""
         catalog_server = get_server(server_name)
         manifest_server = self._manifest.require_server(server_name)
+        # Only pass the keyword when it changes something, so clients that predate it work.
+        raw_option: dict[str, Any] = {} if unwrap else {"unwrap": False}
         # The audit resource is intentionally derived ONLY from server_name +
         # tool_name (both come from the manifest, not user input). We do not
         # surface anything from `arguments` into the audit record: tool args
@@ -89,6 +94,7 @@ class WorkIqProvider:
                 arguments=arguments,
                 token=token,
                 scope=manifest_server.scope,
+                **raw_option,
             )
         except Exception:
             log_event(
@@ -107,3 +113,23 @@ class WorkIqProvider:
             metadata=metadata,
         )
         return result
+
+    async def list_tools(self, *, server_name: str) -> list[dict[str, Any]]:
+        """List one Work IQ server's tools with the Agent User's token for its audience.
+
+        Listing reads no customer data and changes nothing, so it writes no audit event."""
+        catalog_server = get_server(server_name)
+        manifest_server = self._manifest.require_server(server_name)
+        token = await self._token_provider.get_token(
+            WorkIqTokenRequest(
+                server_name=server_name,
+                audience=manifest_server.audience,
+                scope=manifest_server.scope,
+            )
+        )
+        return await self._mcp_client.list_tools(
+            endpoint=manifest_server.url or catalog_server.default_endpoint,
+            server_name=server_name,
+            token=token,
+            scope=manifest_server.scope,
+        )

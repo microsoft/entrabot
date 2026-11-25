@@ -54,3 +54,15 @@ uv.lock
 
 # ENTRABOT harness per-directory config (local)
 .entrabot/
+
+# SPEAR gateway session recordings: tool calls and results, including Microsoft 365 content
+spear/stats/
+# SPEAR files spear/configure.py writes for this computer (they name its paths)
+spear/gateway.toml
+spear/claude-mcp.json
+spear/managed-settings.sample.json
+spear/local.cmd
+# Policy and schema snapshots spear-dev (spear-workiq-dev-setup) writes beside gateway.toml
+spear/dev-loop/
+# Policy generations the stats dashboard editor stages (spear-dev e2e stats --editor)
+spear/editor-staging/

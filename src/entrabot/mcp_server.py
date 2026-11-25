@@ -35,7 +35,7 @@ from mcp.server.stdio import stdio_server
 from mcp.shared.message import SessionMessage
 from mcp.types import JSONRPCMessage, JSONRPCNotification
 
-from entrabot import efferent_copy
+from entrabot import efferent_copy, runtime_role
 from entrabot.config import EntraBotConfig, get_config
 from entrabot.errors import (
     AuthRefreshRequiredError,
@@ -1607,9 +1607,18 @@ async def _init_poll() -> None:
     # Start email poll + daily summary when authenticated as the Agent User
     # (its own mailbox and outbound mail rights). In delegated mode /me/*
     # would target the human's mailbox — not what we want.
-    if _identity and _identity.session and _identity.session.auth_mode == "agent_user":
+    # Behind the SPEAR gateway (ENTRABOT_ROLE) the gateway's process runs none of these, and
+    # the channel process skips the daily summary, which sends through Graph mail.
+    role = runtime_role.get_role()
+    if (
+        runtime_role.runs_background_tasks(role)
+        and _identity
+        and _identity.session
+        and _identity.session.auth_mode == "agent_user"
+    ):
         asyncio.get_event_loop().create_task(_background_poll_email())
-        asyncio.get_event_loop().create_task(_background_daily_summary())
+        if runtime_role.runs_daily_summary(role):
+            asyncio.get_event_loop().create_task(_background_daily_summary())
         asyncio.get_event_loop().create_task(_background_discover_chats())
         asyncio.get_event_loop().create_task(_background_persona_sati_heartbeat())
 
@@ -1837,8 +1846,10 @@ async def _background_persona_sati_heartbeat() -> None:
 def _ensure_poll_task_running() -> None:
     """Start the Graph background poll task if one isn't already running.
 
-    Idempotent.
+    Idempotent. Never starts in the ``tools`` role: the channel process polls.
     """
+    if not runtime_role.runs_chat_poll(runtime_role.get_role()):
+        return
     existing = _state.get("poll_task")
     if existing is not None and not existing.done():
         return
@@ -2368,7 +2379,7 @@ REACTION_SNIPPET_LIMIT = 80  # characters of the agent's own message quoted in a
 # Most reactions one push describes. The rest are counted ("and N more"); all are noticed.
 MAX_REACTIONS_NAMED_IN_PUSH = 10
 # Hosts that show a ``notifications/claude/channel`` push to the model.
-_CHANNEL_PUSH_HOSTS = frozenset({"claude-code", "claude-ai", "claude code"})
+_CHANNEL_PUSH_HOSTS = runtime_role.CHANNEL_PUSH_HOSTS
 
 
 @dataclass
@@ -3881,9 +3892,11 @@ async def send_teams_message(
     # Determine whether to auto-wait for a sponsor reply.
     # Claude Code has the notifications/channel push so it doesn't need
     # to block here. All other hosts (Copilot CLI, Codex, etc.) do.
-    host = _current_host()
-    cached = str(_state.get("cached_host") or "")
-    has_channel_push = host in _CHANNEL_PUSH_HOSTS or cached in _CHANNEL_PUSH_HOSTS
+    # ENTRABOT_HOST decides when set: behind the SPEAR gateway the client is "gw".
+    has_channel_push = runtime_role.has_channel_push(
+        client_host=_current_host(),
+        cached_host=str(_state.get("cached_host") or ""),
+    )
 
     should_wait = not has_channel_push
 
@@ -5716,6 +5729,42 @@ def _note_inbound_run(*, conversation_id: str, channel: str, caller_id: str | No
         tracker.inbound(conversation_id=conversation_id, channel=channel, caller_id=caller_id)
 
 
+def _initialization_options() -> Any:
+    """MCP initialization options; ``claude/channel`` only where pushes come from.
+
+    The ``tools`` role (behind the SPEAR gateway) pushes nothing, so it doesn't declare it."""
+    experimental = (
+        {"claude/channel": {}}
+        if runtime_role.declares_channel(runtime_role.get_role())
+        else None
+    )
+    return mcp._mcp_server.create_initialization_options(
+        experimental_capabilities=experimental,
+    )
+
+
+def _prepare_role() -> runtime_role.Role:
+    """Read ``ENTRABOT_ROLE`` and remove the tools that role must not serve.
+
+    Raises ValueError on an unknown role, so a typo stops the server instead of
+    exposing the tools that go around the gateway."""
+    role = runtime_role.get_role()
+    runtime_role.apply_role(mcp, role)
+    return role
+
+
+def _singleton_lock_path(role: runtime_role.Role) -> Path | None:
+    """The process lock for *role*; None means the default lock.
+
+    ``all`` and ``channel`` share the default lock because both poll the same chats and
+    mailbox. ``tools`` polls nothing, so it takes its own lock and can run beside one."""
+    if role is not runtime_role.Role.TOOLS:
+        return None
+    from entrabot.singleton import default_lock_path
+
+    return default_lock_path().with_name(".singleton-tools.lock")
+
+
 async def _run_stdio_with_write_stream() -> None:
     """Run the MCP server on stdio, capturing the write stream for notifications.
 
@@ -5771,9 +5820,7 @@ async def _run_stdio_with_write_stream() -> None:
             await mcp._mcp_server.run(
                 read_stream,
                 write_stream,
-                mcp._mcp_server.create_initialization_options(
-                    experimental_capabilities={"claude/channel": {}},
-                ),
+                _initialization_options(),
             )
         finally:
             init_task.cancel()
@@ -7316,11 +7363,14 @@ def main() -> None:
     # The handle is bound to ``_singleton_handle`` so the GC can't release
     # it; the lock lives for the process lifetime and the kernel cleans up
     # on exit.
-    _singleton_handle = run_or_exit_if_held()  # noqa: F841
+    # ENTRABOT_ROLE: which part of Entrabot this process is when running behind the SPEAR
+    # gateway (see entrabot.runtime_role). An unknown value stops the server here.
+    role = _prepare_role()
+    _singleton_handle = run_or_exit_if_held(_singleton_lock_path(role))  # noqa: F841
 
     global logger
     logger = setup_logging()
-    logger.info("Starting EntraBot MCP server (progressive identity)")
+    logger.info("Starting EntraBot MCP server (progressive identity, role %s)", role.value)
     anyio.run(_run_stdio_with_write_stream)
 
 
