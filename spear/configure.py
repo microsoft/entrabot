@@ -6,7 +6,7 @@ Options (all optional except the gateway, which can also come from PATH or $SPEA
     --env-file PATH          the agent's .env             (default: this repo's .env)
     --manifest PATH          ToolingManifest.json         (default: this repo's)
     --gateway-exe PATH       spear-mcp-gateway.exe, built with the action-policy middleware
-    --gateway-version VER    passed as --expect-version   (default: 0.12.1)
+    --gateway-version VER    passed as --expect-version   (default: 0.14.0)
     --record                 record sessions in spear\stats\ for the gateway's dashboard
                              (default: off; recordings hold Microsoft 365 content)
     --editable-policies      let the dashboard's policy editor apply delivery and action (email
@@ -18,7 +18,7 @@ It writes these files in spear\, all gitignored because they name this computer'
                                   action-policy section that decides email sends
     claude-mcp.json               Claude Code's only MCP servers: the gateway and the channel
     managed-settings.sample.json  managed settings that enforce what the launcher sets up
-    local.cmd                     environment for start-entrabot-spear.cmd and the ADFC hooks
+    local.cmd                     environment for start-entrabot-spear.cmd and adfc_cli.py
 
 The .env must name the agent (ENTRABOT_TENANT_ID, ENTRABOT_AGENT_OBJECT_ID,
 ENTRABOT_AGENT_USER_ID) and its UPN, or ADFC_INTERNAL_DOMAIN. Run it again whenever a path
@@ -39,7 +39,7 @@ from pathlib import Path
 
 SPEAR = Path(__file__).resolve().parent
 TEMPLATE = SPEAR / "gateway.template.toml"
-DEFAULT_GATEWAY_VERSION = "0.12.1"
+DEFAULT_GATEWAY_VERSION = "0.14.0"
 # Tools the launcher removes (--disallowedTools) and managed settings deny.
 DENIED = ["Bash", "PowerShell", "Monitor", "WebFetch", "WebSearch"]
 
@@ -59,6 +59,21 @@ SEND_TOOLS = {
         "ReplyAllWithFullThread": "unknown",
     },
 }
+# File reads whose sensitivity label the gateway looks up (on METADATA_SERVER) before
+# forwarding, to record the agent's exposure: "url" reads take a url argument, "ids" reads a
+# document library id and file id. LABEL_MAP maps label GUIDs to LOW or HIGH.
+READ_TOOLS = {
+    "entrabot": {
+        "read_word_document": "url",
+        "read_excel_workbook": "url",
+        "read_a365_text_file": "ids",
+        "read_a365_binary_file": "ids",
+    },
+    "workiq-files": {"readSmallTextFile": "ids", "readSmallBinaryFile": "ids"},
+}
+METADATA_SERVER = "workiq-files"
+# Relative to spear\, where gateway.toml is written.
+LABEL_MAP = "label-map.json"
 AGENT_KEYS = {
     "tenant_id": "ENTRABOT_TENANT_ID",
     "identity_oid": "ENTRABOT_AGENT_OBJECT_ID",
@@ -81,7 +96,8 @@ class Settings:
     record: bool = False
     # Declares an unprotected development profile whose policies reload while it runs.
     editable_policies: bool = False
-    # The ADFC hooks' state folder: $ADFC_STATE_DIR, else ~\.entrabot\adfc.
+    # The gateway's ADFC state folder (exposure store, decision log): $ADFC_STATE_DIR, else
+    # ~\.entrabot\adfc.
     adfc_state_dir: Path | None = None
 
     @property
@@ -196,11 +212,14 @@ def action_policy_section(settings: Settings) -> str:
     domains = ", ".join(f'"{d}"' for d in internal_domains(env))
     lines = [
         "",
-        "# The gateway decides covered email sends with the Cedar policies in action-policies\\",
-        "# before forwarding them, from the ADFC hooks' exposure store. Written by configure.py",
-        "# from the agent's .env.",
+        "# The gateway looks up the sensitivity label of each covered file read before forwarding",
+        "# it and records the agent's exposure, then decides covered email sends with the Cedar",
+        "# policies in action-policies\\ before forwarding them. Written by configure.py from the",
+        "# agent's .env.",
         "[middleware.action-policy]",
         'paths = ["action-policies"]',
+        f'label_map = "{LABEL_MAP}"',
+        f'metadata_server = "{METADATA_SERVER}"',
         f"exposure_store = '{state / 'pip.json'}'",
         f"decision_log = '{state / 'decisions.jsonl'}'",
         f"internal_domains = [{domains}]",
@@ -212,6 +231,9 @@ def action_policy_section(settings: Settings) -> str:
     for server, tools in SEND_TOOLS.items():
         lines += ["", f"[middleware.action-policy.send_email.{server}]"]
         lines += [f'{tool} = "{source}"' for tool, source in tools.items()]
+    for server, tools in READ_TOOLS.items():
+        lines += ["", f"[middleware.action-policy.read_file.{server}]"]
+        lines += [f'{tool} = "{target}"' for tool, target in tools.items()]
     return "\n".join(lines) + "\n"
 
 

@@ -38,10 +38,9 @@ if not defined CLAUDE_CODE_GIT_BASH_PATH if not exist "%ProgramFiles%\Git\bin\ba
 rem claude.ai connectors are MCP servers too, outside the gateway.
 set "ENABLE_CLAUDEAI_MCP_SERVERS=false"
 
-rem The ADFC hooks PoC (poc\adfc-hooks) checks each file's sensitivity label before the read,
-rem and blocks external email once a HIGH-risk file was read. Its label lookup runs as the
-rem Agent User outside the gateway, so it needs the same .env and manifest as the gateway:
-rem spear\local.cmd sets them.
+rem The gateway itself enforces ADFC: it checks each covered file's sensitivity label before
+rem the read and refuses external email once a HIGH-risk file was read (action-policy in
+rem spear\gateway.toml). spear\local.cmd sets this computer's .env and manifest paths.
 if not exist "%~dp0spear\local.cmd" (
   echo This computer's SPEAR files are missing. Run once, from this folder:
   echo   .venv\Scripts\python.exe spear\configure.py --gateway-exe PATH-TO-spear-mcp-gateway.exe
@@ -66,5 +65,5 @@ if /i "%ENTRABOT_SPEAR_MODE%"=="dev" (
 
 set "EB_CALL="
 if /i "%EB_CLAUDE:~-4%"==".cmd" set "EB_CALL=call"
-%EB_CALL% "%EB_CLAUDE%" --strict-mcp-config --mcp-config "%~dp0spear\claude-mcp.json" --plugin-dir "%~dp0poc\adfc-hooks" %EB_DENY% --dangerously-load-development-channels server:entrabot-channel %*
+%EB_CALL% "%EB_CLAUDE%" --strict-mcp-config --mcp-config "%~dp0spear\claude-mcp.json" %EB_DENY% --dangerously-load-development-channels server:entrabot-channel %*
 exit /b %ERRORLEVEL%

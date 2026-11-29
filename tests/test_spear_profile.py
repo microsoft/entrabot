@@ -54,7 +54,7 @@ def settings(tmp_path: Path, monkeypatch):
         env_file=other / ".env",
         manifest=other / "ToolingManifest.json",
         gateway_exe=other / "spear-mcp-gateway.exe",
-        gateway_version="0.12.1",
+        gateway_version="0.14.0",
         adfc_state_dir=tmp_path / "adfc state",
     )
 
@@ -84,7 +84,7 @@ def _launch_line() -> str:
 
 def _checked_in_files() -> list[Path]:
     """Files git would commit (tracked, or untracked and not ignored) in the SPEAR spike."""
-    paths = ["spear", "start-entrabot-spear.cmd", "start-entrabot-spear-dev.cmd", "poc/adfc-hooks"]
+    paths = ["spear", "start-entrabot-spear.cmd", "start-entrabot-spear-dev.cmd"]
     out = subprocess.run(
         ["git", "ls-files", "--cached", "--others", "--exclude-standard", "--", *paths],
         cwd=ROOT,
@@ -93,14 +93,13 @@ def _checked_in_files() -> list[Path]:
         check=True,
     ).stdout
     files = [ROOT / line for line in out.splitlines() if line]
-    # git ls-files skips the plugin manifest: .claude-plugin/ is ignored and added with -f.
-    files.append(ROOT / "poc" / "adfc-hooks" / ".claude-plugin" / "plugin.json")
     return [p for p in files if p.is_file()]
 
 
 def test_checked_in_files_include_the_spike() -> None:
     names = {p.name for p in _checked_in_files()}
-    assert {"configure.py", "start-entrabot-spear.cmd", "adfc.cedar", "plugin.json"} <= names
+    assert {"configure.py", "start-entrabot-spear.cmd", "adfc.cedar", "label-map.json"} <= names
+    assert {"adfc_cli.py"} <= names
     assert not names & set(GENERATED)
 
 
@@ -204,6 +203,37 @@ def test_gateway_send_check_is_always_configured(rendered: Path, settings) -> No
     assert section["send_email"] == configure.SEND_TOOLS
 
 
+def test_gateway_checks_labels_before_every_file_read(rendered: Path) -> None:
+    section = _gateway(rendered)["middleware"]["action-policy"]
+    assert section["metadata_server"] == "workiq-files"
+    assert section["read_file"] == configure.READ_TOOLS
+    # Relative to spear\, where gateway.toml is.
+    assert section["label_map"] == "label-map.json"
+    assert (SPEAR / section["label_map"]).is_file()
+
+
+def test_label_map_covers_the_tenant_labels() -> None:
+    labels = json.loads((SPEAR / "label-map.json").read_text(encoding="utf-8"))["labels"]
+    risks = {entry["name"]: entry["risk"] for entry in labels.values()}
+    assert risks["Confidential"] == "HIGH"
+    assert risks["Confidential \\ Anyone (unrestricted)"] == "HIGH"
+    assert risks["General"] == "LOW"
+    assert set(risks.values()) <= {"LOW", "HIGH"}
+
+
+def test_gateway_read_check_covers_every_file_read() -> None:
+    # The reads the ADFC hooks' pre_read covered before the label check moved to the gateway.
+    assert configure.READ_TOOLS == {
+        "entrabot": {
+            "read_word_document": "url",
+            "read_excel_workbook": "url",
+            "read_a365_text_file": "ids",
+            "read_a365_binary_file": "ids",
+        },
+        "workiq-files": {"readSmallTextFile": "ids", "readSmallBinaryFile": "ids"},
+    }
+
+
 def test_gateway_send_check_covers_every_email_send() -> None:
     # The tools the ADFC hooks' pre_send covered before it moved to the gateway.
     assert configure.SEND_TOOLS == {
@@ -221,11 +251,11 @@ def test_gateway_send_check_covers_every_email_send() -> None:
     }
 
 
-def test_no_hook_decides_sends_any_more(rendered: Path) -> None:
+def test_no_harness_hook_checks_labels_or_decides_sends(rendered: Path) -> None:
+    # The gateway does both now; the ADFC hooks PoC is gone.
     assert b"ADFC_SEND_CHECK" not in (rendered / "local.cmd").read_bytes()
-    hooks = (ROOT / "poc" / "adfc-hooks" / "hooks" / "hooks.json").read_text(encoding="utf-8")
-    assert "pre_send" not in hooks
-    assert not (ROOT / "poc" / "adfc-hooks" / "config" / "pap.json").exists()
+    assert not (ROOT / "poc" / "adfc-hooks").exists()
+    assert "--plugin-dir" not in _launch_line()
 
 
 def test_gateway_send_check_takes_internal_domains_from_the_env(settings, monkeypatch) -> None:
@@ -246,11 +276,25 @@ def test_an_incomplete_env_is_refused(settings, missing: str) -> None:
 
 
 def test_action_policy_keeps_the_adfc_rule() -> None:
-    policy = (SPEAR / "action-policies" / "adfc.cedar").read_text(encoding="utf-8")
+    text = (SPEAR / "action-policies" / "adfc.cedar").read_text(encoding="utf-8")
+    # Commented-out rules are documentation, not policy.
+    policy = "\n".join(ln for ln in text.splitlines() if not ln.lstrip().startswith("//"))
     ids = set(re.findall(r'@id\("([\w-]+)"\)', policy))
-    assert ids == {"send-email-baseline", "no-external-email-when-high"}
-    assert 'permit (principal, action == Action::"sendEmail", resource);' in policy
-    assert 'context.exposure == "HIGH"' in policy
+    assert ids == {
+        "calls-baseline",
+        "report-confidential-reads",
+        "send-email-baseline",
+        "no-external-email-when-high-risk",
+    }
+    # Every call needs a permit once the gateway governs all calls.
+    assert 'permit (principal, action in Action::"callTool", resource);' in policy
+    # Cause: a HIGH-risk label is reported; consequence: high risk blocks external email.
+    assert 'action == Action::"reportSignal"' in policy
+    assert 'context.labelRisk == "HIGH"' in policy
+    assert "context.riskRank >= 50" in policy
+    assert "context.exposure" not in text
+    # The read rule ships disabled, as an example.
+    assert '//@id("no-confidential-reads-when-risky")' in text
 
 
 def test_every_upstream_has_a_deliver_rule(rendered: Path) -> None:
@@ -291,7 +335,7 @@ def test_claude_sees_only_the_gateway_and_the_channel(rendered: Path, settings) 
     assert gw["command"] == str(settings.gateway_exe)
     assert gw["args"][0] == "serve"
     assert gw["args"][gw["args"].index("--config") + 1] == str(rendered / "gateway.toml")
-    assert gw["args"][gw["args"].index("--expect-version") + 1] == "0.12.1"
+    assert gw["args"][gw["args"].index("--expect-version") + 1] == "0.14.0"
 
 
 def test_managed_settings_sample_matches_launcher(rendered: Path) -> None:
@@ -304,7 +348,9 @@ def test_managed_settings_sample_matches_launcher(rendered: Path) -> None:
     assert [mcp["entrabot-channel"]["command"], *mcp["entrabot-channel"]["args"]] in allowed
 
 
-def test_local_cmd_gives_hooks_the_same_env_and_manifest(rendered: Path, settings) -> None:
+def test_local_cmd_gives_the_operator_cli_the_same_env_and_manifest(
+    rendered: Path, settings
+) -> None:
     text = (rendered / "local.cmd").read_text(encoding="utf-8")
     assert f'set "ENTRABOT_ENV_FILE={settings.env_file}"' in text
     assert f'set "ENTRABOT_A365_TOOLING_MANIFEST={settings.manifest}"' in text
@@ -316,6 +362,8 @@ def test_resolve_defaults_to_the_repos_own_env_and_manifest(tmp_path: Path) -> N
     s = configure.resolve(repo=tmp_path, gateway_exe=str(tmp_path / "gw.exe"))
     assert s.env_file == tmp_path.resolve() / ".env"
     assert s.manifest == tmp_path.resolve() / "ToolingManifest.json"
+    # The gateway built with action-policy is 0.14.0; --expect-version must match it.
+    assert s.gateway_version == "0.14.0"
 
 
 @pytest.mark.parametrize("missing", [".env", "ToolingManifest.json", "gw.exe"])
@@ -373,10 +421,6 @@ def test_dev_launcher_sets_dev_mode_and_calls_the_main_launcher() -> None:
     dev = (ROOT / "start-entrabot-spear-dev.cmd").read_text(encoding="utf-8")
     assert 'set "ENTRABOT_SPEAR_MODE=dev"' in dev
     assert r'call "%~dp0start-entrabot-spear.cmd" %*' in dev
-
-
-def test_launcher_loads_the_adfc_hooks_plugin() -> None:
-    assert r'--plugin-dir "%~dp0poc\adfc-hooks"' in _launch_line()
 
 
 def test_launcher_requires_and_loads_local_cmd() -> None:
