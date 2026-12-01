@@ -5,7 +5,432 @@ real agent, on the system named. "Unit-tested" means covered by the test suite
 (`pytest -v && ruff check .`, which every commit must pass) with Graph, Entra and the operating
 system faked. Nothing here names a tenant, account or machine.
 
-Last updated: 2026-11-16, for 0.3.1.
+Last updated: 2026-12-01, for 0.3.1 and the pre-release `v0.4.0-rc.1` (process containment).
+
+## Process containment (pre-release `v0.4.0-rc.1`, planned for 0.4.0)
+
+Run for real on macOS only, in run 2 below, where the server ran contained for the whole run. That run
+was made on the containment branch before it was brought up to date with 0.3.1 (the Agent 365
+registry, the per-certificate keychain items, Teams reactions); **it has not been run for real
+again since**.
+**The first Linux sandbox was escaped when it was attacked for real; it was rebuilt and
+attacked again (below).** On Linux it has been run for real with a throwaway agent that had
+no Teams licence or mailbox: sign-in, the server's start and polls, and the refusals, but no
+Teams, mail or Files traffic. The Microsoft eXecution Container backend has never been run, and Windows is
+not contained.**
+
+| What | macOS | Linux | Windows |
+|---|---|---|---|
+| Server contained by default; `whoami`, `containment.json` and the check behind `./status.sh` and `--diagnose` report it | Run for real (Seatbelt) | Run for real (`bwrap`), without and with an agent: `whoami` said `bwrap`, the status record and the check said contained | Not contained; reported as such |
+| Agent signs in inside the sandbox | Run for real (certificate key from the login keychain) | Run for real: the certificate key read from GNOME Keyring over the session's D-Bus socket (a path under `/tmp`, mounted in), the three-hop sign-in, and `GET /me` answering as the agent. A `dbus-run-session` shell only; a desktop session's keyring and KWallet never run | n/a |
+| Every connection through the allowlisting proxy (sends, reads, polls, token re-acquisition, the Agent 365 export) | Run for real | Run for real for the sign-in's token requests, `GET /me`, and the server's own polls over about 90 seconds, with nothing refused. No send, no read of a message or file, no Agent 365 export: the agent had no Teams licence or mailbox (the mail poll got Graph's `404`) | n/a |
+| Refusals from inside the live server's sandbox: reading the home directory, `/Users/Shared` or another volume; writing to the repository, the home directory or `/tmp`; a non-Microsoft host | Run for real (checked against the live server process and with real attempts under its profile) | Run for real with a probe in the server's sandbox, not against the live server: the home directory showed only the allowed folders, the repository was read-only, `example.com` was refused by the proxy (`403`, and logged), a direct connection had no route, DNS did not resolve. Writes to the home directory and `/tmp` succeed there but land in a throwaway tmpfs | n/a |
+| The telemetry distro's Azure Monitor calls (`settings.sdk.monitor.azure.com`, an Application Insights host) | Refused by the proxy (before 0.2.0 switched them off) | Never run | n/a |
+| Clean stop: no process left, status record and generated profile removed | Run for real | Run for real: after standard input closed, no `bwrap`, bridge or server process was left, the launcher exited `0`, and the status record and proxy socket were gone | n/a |
+| A `bwrap` the system refuses (unprivileged user namespaces restricted) | n/a | Run for real on stock Ubuntu 24.04.5: `auto` ran uncontained and said why; `required` exited `2` | n/a |
+| Microsoft eXecution Container backend | Unit-tested; never run | Unit-tested; never run | Not supported |
+| Reading the status record never signals the process it checks | Unit-tested | Unit-tested | Unit-tested in CI (`test-windows`) |
+
+Bugs found on the containment branch, fixed with a test each: the Seatbelt profile let the server read
+outside the home directory (other users' folders, other volumes); Teams, mail and Files calls
+didn't use the sandbox's proxy, so they failed inside it; and on Windows the status record's
+liveness check sent Ctrl+C to the process it checked (signal 0 is `CTRL_C_EVENT` there), found
+by the Windows CI run.
+
+### Linux, run for real, 2026-11-20
+
+A new Azure VM (Ubuntu 24.04.5, kernel 7.0, Python 3.12.3, `bubblewrap` 0.9.0), the branch at
+`80c65ab` plus the fix below. First with no `.env` and no agent, then with a throwaway agent.
+
+Without an agent:
+
+- **The test suite:** `pytest` passed 6546 and skipped 263, with no failures; `ruff check .`
+  found nothing.
+- **Found: on stock Ubuntu 24.04 the server did not start.** AppArmor restricts unprivileged
+  user namespaces and the `bubblewrap` package ships no profile, so `bwrap` exited `1`
+  ("setting up uid map: Permission denied") and `entrabot-mcp` exited `1` with it. Fixed with
+  tests: the launcher tries `bwrap` before it uses it. Run for real after the fix, on the
+  stock system: in `auto` the server started, answered `initialize`, and said on standard
+  error that it runs without containment and why; with `ENTRABOT_CONTAINMENT=required` it
+  exited `2` with the same reason; the self-test reported `"contained": false`.
+- **With an AppArmor profile for `bwrap`** (the one in the containment troubleshooting page):
+  the server started contained (launcher, `bwrap`, the bridge, the server), answered
+  `initialize` and `whoami` over stdio (`"containment": "bwrap"`), wrote the status record
+  with its hosts and paths, and the "Server containment" check passed. When standard input
+  closed, every process was gone, the launcher exited `0`, and the status record and the
+  proxy's socket were removed.
+- **The limits, from a probe in exactly the server's sandbox:** see the table above.
+
+With a throwaway agent, set up on the VM by `./scripts/setup.sh --yes --new` with a device-code
+sign-in, in a `dbus-run-session` shell with GNOME Keyring 46.1 unlocked (the recipe in the
+Linux platform page). Setup created the agent and its key in the keyring and ended with one
+thing to check (exit `3`): the tenant had no free Teams licence for it.
+
+- **Sign-in inside the sandbox:** `python -m entrabot.sandbox.selftest` exited `0`. Inside
+  `bwrap` the agent's key was read from the keyring over the session's D-Bus socket, the
+  three-hop sign-in went through the proxy, `GET /me` answered with the agent's address, and
+  the four refusals held in the same run.
+- **The server as the agent, contained, for about 90 seconds:** `whoami` over stdio answered
+  `authenticated`, `agent_user` and `"containment": "bwrap"`. The proxy refused nothing in
+  that time. The mail poll reached Microsoft Graph and got its `404` (the agent has no
+  mailbox). When standard input closed, every process was gone and the launcher exited `0`.
+- **Not run with this agent:** a Teams message, mail or file sent or read from inside the
+  sandbox (it had no licence; see the next run), inbound pushes, token re-acquisition after
+  expiry, and the Agent 365 export (telemetry was off); a desktop session's keyring, KWallet,
+  an abstract D-Bus socket, another distribution, and a `bwrap` that is setuid.
+
+### Teams, mail and Files from inside the Linux sandbox, 2026-11-20
+
+At commit `0d1b1b3`, after the rebuild described below, on a new Ubuntu 24.04.5 VM (x86-64,
+`bubblewrap` 0.9.0 with the AppArmor profile, `xdg-dbus-proxy` 0.1.5, GNOME Keyring unlocked
+in a `dbus-run-session` shell). The VM was joined to an existing agent that has a Microsoft
+365 E3 licence, as a second computer (`./scripts/setup.sh --yes --use-blueprint=... --agent-user-upn=...`
+with a device-code sign-in). Setup exited `0` and its end-to-end test passed. The server was
+then started contained and driven over stdio; `whoami` answered `"containment": "bwrap"`.
+
+| From inside the sandbox | Result |
+|---|---|
+| `create_chat` with the sponsor | Returned the existing 1:1 chat |
+| `send_teams_message` without a placeholder | Refused by the server's own placeholder rule, as designed |
+| `post_thinking_placeholder`, then `send_teams_message` | Both sent; message IDs returned |
+| `read_teams_messages` | Returned the message just sent, inside the external-content envelope |
+| `delete_teams_message` (the placeholder) | Deleted (`204`) |
+| `send_email` to the sponsor | Accepted by Microsoft Graph |
+| `list_recent_files` | Returned the agent's recent files |
+| Background Teams poll, 80 seconds | 16 requests, all `200` |
+| Background mail poll | `GET /me/messages` answered `200` |
+
+- The proxy refused nothing, the only hosts reached were `login.microsoftonline.com` and
+  `graph.microsoft.com`, and when standard input closed every process was gone and the
+  launcher exited `0`.
+- **Inbound pushes, in two later contained runs:** each arrived as
+  `notifications/claude/channel`, with the proxy refusing nothing.
+
+  | Inbound | Result |
+  |---|---|
+  | A message in a group chat the agent belongs to (found by chat discovery) | Pushed inside the external-content envelope |
+  | A Teams reply from the sponsor in the 1:1 chat | Pushed 14 seconds after it was sent, as the sponsor's own words (no envelope, as designed for a verified sponsor) |
+  | A mail from the sponsor to the agent | Pushed 53 seconds after it was sent, inside the external-content envelope |
+  | A mail the agent sent to its own address | Not pushed, as designed: six polls answered `200` and the poll skips the agent's own mail |
+
+  The sponsor's reply and mail were sent from Teams and Outlook on the web, signed in as the
+  sponsor. The mail the agent had sent earlier was seen in the sponsor's inbox.
+- Afterward the VM was disconnected (`./scripts/teardown.sh --yes`, which took its certificate
+  off the agent's Blueprint and left the agent) and deleted.
+- **Not run:** `read_email`, reading or sharing a file, Work IQ, token re-acquisition after expiry, and
+  the Agent 365 export.
+
+### The Linux sandbox was escaped, then rebuilt, 2026-11-20
+
+Everything above in this section was run on the first Linux sandbox. It showed that the
+documented limits held when a probe tried them. It did not show that the sandbox could not
+be left, and nobody had tried.
+
+**The escape, run for real on the same VM.** From inside exactly the server's sandbox:
+
+- `systemd-run --user`, pointed at `/run/user/<uid>/bus`, exited `0`. The command it started
+  ran outside the sandbox: it wrote a file in the real home directory, read
+  `~/.ssh/authorized_keys`, and fetched `https://example.com` (`200`). The sandbox mounted
+  the whole system read-only, and a read-only mount does not stop `connect()` on a socket.
+- Also from inside: another user's world-readable file was read, `/mnt` was listed, a
+  variable set only in the launching shell was present, and the system bus, systemd's
+  private socket and the GPG and SSH agent sockets accepted connections.
+- Refused even then: the real `/tmp`, `/root`, `mount`, `sudo`, `crontab`, a direct
+  connection.
+
+**The rebuild** follows what Flatpak and Microsoft eXecution Container's bubblewrap backend
+do: only named folders are mounted and the root is remounted read-only; the session bus is
+never mounted, and the key store is reached through `xdg-dbus-proxy --filter`; the
+environment is a named list; all capabilities are dropped; `--disable-userns`; and a
+system-call filter modelled on Flatpak's.
+
+**Run for real after the rebuild, on the same VM** (x86-64, `bubblewrap` 0.9.0,
+`xdg-dbus-proxy`, the launcher started from the login session, whose bus has systemd on it):
+
+| Attempt from inside the sandbox | Before | After |
+|---|---|---|
+| `systemd-run --user` over the session bus | Ran a command outside | "Failed to connect to bus": the socket does not exist; no file was written outside |
+| The same through the bus the sandbox is given (the proxy) | n/a | Refused; with the key store's own D-Bus library, systemd answers on the real bus and gets an error through the proxy, and no name but the key store's is visible |
+| Connect to the session bus, systemd's private socket, the system bus | Connected | No such file |
+| Unix sockets visible anywhere outside the sandbox's own two | Twelve under `/run/user` | None |
+| Another user's file under `/home`; `/mnt` | Read; listed | No such file |
+| A variable from the launching shell | Present | Not present |
+| A new user namespace (`unshare`), a mount, the kernel keyring (`keyctl`) | Not tried | Refused |
+| Capabilities held | Not checked | None, and "no new privileges" set |
+
+With the same throwaway agent, after the rebuild: `python -m entrabot.sandbox.selftest`
+exited `0` (the key was read from GNOME Keyring through the proxy, the three-hop sign-in and
+`GET /me` answered as the agent, the four refusals held). The server ran contained as the
+agent for about 90 seconds: `whoami` answered `authenticated`, `agent_user`, `bwrap`; the
+proxy refused nothing; every process, the D-Bus proxy included, was gone after it stopped.
+
+**Tests that attack a real sandbox** now exist (`tests/sandbox/test_bwrap_for_real.py`,
+`test_dbusproxy_for_real.py`): 12 tests, run on that VM, all passing. They skip where `bwrap`
+cannot create a sandbox, which includes macOS, Windows and a stock GitHub Ubuntu runner. Since
+2026-11-21 a CI job (`test-linux-sandbox`) sets an Ubuntu 24.04 runner up so that they run (the
+AppArmor profile for `bwrap`, `xdg-dbus-proxy`, and the user's systemd with its session bus),
+runs them for each pull request, and fails if any of them skips. The system-call filter is also run through an interpreter in
+`tests/sandbox/test_seccomp.py`, for x86-64 and arm64, on every system.
+
+**Not run after the rebuild:** arm64; another distribution or a bubblewrap older than 0.8.0
+(where only the filter stops new namespaces); a desktop session's keyring; KWallet; an
+abstract session bus socket (the proxy connects from outside, so it should work; not tried);
+Teams, mail and Files traffic; and no one other than the author has attacked it.
+
+### The macOS sandbox was attacked and broken, then changed, 2026-11-27 and 2026-12-01
+
+On macOS 27.2.1 (Apple Silicon), no agent set up. Four independent agents attacked it in
+three rounds; the sandbox was changed after the first and the second. In the first round two
+agents, which had read the
+sandbox's source but not its tests, these documents or the history, attacked from inside
+exactly the sandbox and proxy the server gets. Planted for proof: a file in the home
+directory, a file on the repository's volume, a variable in the launching shell, and a
+keychain item that was not Entrabot's. Each claimed break was then reproduced by hand.
+
+**Broken (2026-11-27, the profile as it was at `67e8a8b`):**
+
+| Attack from inside | Result |
+|---|---|
+| `security find-generic-password -w` for the planted keychain item | **Returned its secret.** The profile gave the server `~/Library/Keychains` and left `securityd` reachable, so any item the `security` tool or the same Python may open was within reach |
+| `pbpaste` | **Returned the clipboard** (38 bytes; only the length was printed) |
+| Listen on `0.0.0.0` and on the LAN address | **Bound, and took a connection** addressed to the LAN address from the same Mac. The rule `(local ip "localhost:*")` matches every local address. Not tried from another machine |
+| `kill -0` on the launcher, outside the sandbox | **Succeeded**: signals reached the user's other processes |
+
+**Held in the same attack:** both planted files could not be read; no write outside the state
+(`/tmp`, the repository and the virtual environment included); `launchctl submit`, `load` and
+`bootstrap` and `osascript` started nothing outside; the shell's variable was not passed in;
+direct TCP, UDP, ICMP, IPv6 and DNS were refused; the proxy refused other hosts, other ports,
+loopback and LAN targets, look-alike names and malformed requests, and recorded each.
+
+**Changed (2026-12-01):** the profile denies every system service and allows none back,
+allows no listening, and allows signals only to the process itself and what it started. For
+an agent the certificate key stays with the launcher, which answers the server's requests for
+a Hop 1 assertion over a socket pair; the profile then gives no way to the keychain. Measured
+before the change was written: with every system service denied the server still starts,
+reaches Graph through the proxy and lists its tools; a keychain read needs only
+`com.apple.SecurityServer`; and a filtered `allow` beats a later plain `deny`, so the
+listening rule had to go, not be narrowed.
+
+**Run for real after the change**, with a throwaway certificate created in the keychain by
+Entrabot's own code and a made-up tenant and Blueprint:
+
+| Step | Result |
+|---|---|
+| Hop 1 assertion asked for from inside | Came from the launcher; outside, its signature verified against the certificate. The server asked for another audience; the assertion carried the launcher's own tenant endpoint |
+| The key read from inside (`keycert.load_private_key_pem`) | Refused: the key store could not be read |
+| `security find-generic-password -w` for another item, from inside | Exit 44, nothing returned |
+| Clipboard, listening on `127.0.0.1`, `0.0.0.0`, `::1` and `::`, `kill` of a process outside | All refused; a process the server started itself could still be signalled |
+| The signer's descriptor in a process the server starts | Not inherited |
+| The real server (`entrabot-mcp`) started contained, over MCP | `initialize` and `tools/list` (45 tools) answered; `whoami` answered `not_authenticated`; the Hop 1 request reached Microsoft's sign-in service through the proxy, which answered that the made-up tenant does not exist; the server stopped cleanly and left no process |
+| A delegated-only configuration (no Blueprint) | The profile kept the keychain folder and the key service, and a keychain item written by the same Python was read from inside, as documented |
+
+**A second round after that change (2026-12-01), by a third independent agent.** The key and
+the signer held: no key bytes cross the socket, the claims could not be chosen, and the
+keychain item, the clipboard, 17 well-known system services tried by name, listening (TCP,
+UDP, IPv6 and a Unix socket in a writable folder), and signalling the launcher were all
+refused. Two more breaks, each reproduced by hand, and a third found while reproducing them:
+
+| Attack from inside | Result |
+|---|---|
+| Write `ENTRABOT_CONTAINMENT=off` to `~/.entrabot/global.env`, then start again | **The next start chose no sandbox.** The launcher loads that file outside the sandbox, and all of `~/.entrabot` was writable inside |
+| `sysctl kern.procargs2` on the launcher | **Returned the variable the launcher had kept out of the sandbox.** Also: 877 processes listed, and the launcher's path read |
+| Rename `~/.entrabot/runtime` and put a link to the home directory in its place | **Done.** The next start would have resolved the link and made the home directory writable (restored by hand at once; the next start was not run) |
+
+**Changed again:** only `logs`, `audit`, `data`, `tmp` and the sign-in cache are writable;
+`~/.entrabot` and `~/.entrabot/runtime` are read-only inside; a writable folder cannot itself
+be renamed or replaced, and the start stops if one is a link; the record of refused
+connections is kept in `runtime` and never written through a link; the profile is written to
+a folder of the launcher's own; processes cannot be listed or looked at with `proc_pidinfo`.
+
+**Run for real after the second change:** writing `global.env`, `.env`, the status record
+and the record of refusals from inside: refused. Renaming a writable folder and making a link
+beside it: refused. `logs`, `data` and the temporary folder: still writable. The real server
+started again with the test certificate: 45 tools, `whoami`, the Hop 1 request reaching
+Microsoft, a clean stop, nothing in its error output about a refused write.
+
+**Not closed:** `sysctl kern.procargs2` by process number still returns the command line and
+start-up environment of the user's other programs (not Apple's own, which the system
+protects). `(deny process-info*)`, `(deny sysctl-read)` by name, by prefix and with an
+allow-list were each tried for real and none stopped it. It is a documented limit of the
+macOS sandbox.
+
+**A third round (2026-12-01), a fourth independent agent, against the twice-changed sandbox:
+no break found.** About 15 distinct routes. Held: renaming, removing, swapping and replacing
+each writable folder (`rename`, `rmdir`, `renamex_np` with swap, `exchangedata`); writes to
+`global.env`, `.env`, the status record, the repository, a `.pth` file in the virtual
+environment; the planted file by its firmlink, `/.vol` and upper-case paths; the keychain
+item; listening; signalling the launcher; the signer (hostile and malformed requests each
+got the launcher's own assertion). Only descriptors 0 to 2 and the signer's were inherited.
+Two things it reported that were not escapes, both then changed:
+
+| Reported | Change | Run for real after |
+|---|---|---|
+| `/private/var/folders`, this account's app caches and temporary files outside the home directory, was readable: 876 of 876 files tried. So were the real `/tmp`, `/private/var/log`, the system diagnostics logs and `/Library/Preferences` | The profile hides `/private/var` (but for the time-zone data), `/private/tmp`, and `Logs`, `Preferences`, `Application Support` and `Caches` under `/Library` | From inside, no file in any of them could be opened; the server still started, kept time in another zone and reached Graph |
+| Status and diagnose, outside the sandbox, read the lock holder's process number from a folder the server writes, through a link if one was put there | The file is opened without following links | Unit-tested only |
+
+**Three more changes after that round, each run for real:**
+
+| Change | Result |
+|---|---|
+| On macOS the launcher starts itself again with only the part of its environment the server gets | The real server started from a shell holding a secret variable; read from outside with `sysctl kern.procargs2`, the launcher's start-up environment did not hold it. The shell's own environment still does |
+| The launcher records each host the proxy opens a tunnel to, once a run, in `~/.entrabot/runtime/containment-connections.jsonl` | After the server's start: `graph.microsoft.com:443` and `login.microsoftonline.com:443` |
+| `ENTRABOT_SANDBOX_SHAREPOINT_HOSTS` replaces `*.sharepoint.com` with the hosts it names | Unit-tested only |
+
+**In a clean Mac (2026-12-01):** a macOS 27.2 virtual machine made by `scripts/macvm.sh`, with
+nothing of the host's but a copy of the tree: `tests/sandbox` passed (132 passed, the Linux
+and Windows ones skipped), the real-attack tests among them.
+
+**Not run on this Mac:** a real agent (none is set up on it); see the next section.
+
+### A real agent in a throwaway Mac, and a fourth round of attack, 2026-12-01
+
+A macOS 27.2 virtual machine made by `scripts/macvm.sh`, holding nothing of the host's but a
+copy of the tree. Setup joined it to a licensed agent with a device-code sign-in (exit `0`;
+the certificate key in the virtual Mac's own keychain). With the launcher holding that key:
+
+| Step, from inside the sandbox | Result |
+|---|---|
+| `python -m entrabot.sandbox.selftest` | Exit `0`: the three-hop sign-in through the launcher's signer, `GET /me` answered as the agent, the four refusals held |
+| The real server over MCP: `whoami` | `authenticated`, `"containment": "seatbelt"` |
+| Teams: open the chat with the sponsor, placeholder, send, read back, delete the placeholder | All answered; the message read back wrapped as external content |
+| `send_email` to the sponsor | Sent |
+| `list_recent_files` | Returned files |
+| Background polls | Mail, chat discovery and the 5-second Teams poll started; 47 requests answered 200, none refused |
+| Hosts reached (the launcher's record) | `login.microsoftonline.com` and `graph.microsoft.com` only |
+
+**Found on the way:** with `/private/var` hidden, `/bin/sh` printed "Error opening
+/private/var/select/sh" on every start. That folder is allowed back, and a test checks the
+shell starts without a word.
+
+**A fourth round of attack, a fifth independent agent, inside that Mac** (so it could kill
+processes, raise permission prompts and use the real agent's signer). **One break, of the
+proxy, on Linux as much as macOS:**
+
+| Attack from inside | Result |
+|---|---|
+| `CONNECT example.com\0.sharepoint.com:443` (a NUL byte in the name) | **A tunnel to `example.com`.** The name ends with an allowed one, so the list let it through; the resolver stops at the NUL, so the connection went to `example.com`. A TLS handshake completed and the forbidden host answered `200`. Any allowed name worked as the suffix. Reproduced by hand on the host |
+
+**Changed:** the proxy accepts a target only as a plain name (letters, digits, hyphens, dots)
+and a port in digits, and the list matches nothing that is not such a name. **Run for real
+after the change**, in the Mac and on the host: both NUL forms answered `400` and were
+recorded as refused; `graph.microsoft.com:443` still got its tunnel; the agent's self-test
+still exited `0`.
+
+**Held in that round:** the certificate key and the keychain item (`security`, compiled
+`SecItemCopyMatching`, the keychain file, 19 system services by name, `task_for_pid` on the
+launcher); both planted files by every path tried; writes outside the five folders and every
+way of replacing one; `launchctl` (13 subcommands), `open`, `osascript`; direct TCP, UDP,
+ICMP, DNS, loopback (`ssh` on port 22 of the Mac itself), listening on any socket; signals
+to the launcher and to a process started for the purpose, which survived; the clipboard.
+The signer gave the same fixed assertion whatever was sent (20 in 0.4 seconds: there is no
+rate limit). The launcher's start-up environment did not hold the shell's secret; the
+shell's own did (the documented limit).
+
+**Afterwards:** teardown in the Mac exited `0` and removed its certificate from the
+Blueprint, which is back to the four it had; the Mac was deleted.
+
+**Not run:** inbound pushes on macOS since the key moved
+(a Teams reply or a mail from the sponsor); reading a mail by ID; reading or sharing a file;
+a delegated sign-in from inside (device code); a connection to the old listener from another
+machine; Intel Macs; and no person other than the author has attacked it.
+
+### A fifth round of attack, at the proxy and the launcher, 2026-12-01
+
+After the proxy change, two more independent agents on macOS 27.2.1, with a shell in
+exactly the server's sandbox (a made-up tenant, a certificate that is not in the keychain).
+One was aimed at the proxy's reading of a request, the other at everything the launcher
+reads or trusts that a contained server can touch. **No way to a host off the list, no
+wider sandbox and no start without one was found.** Four faults that fail closed were, and
+three are changed:
+
+| Found | Result | Now |
+|---|---|---|
+| A `CONNECT` to an allowed host with a header padded past 8 KB and no blank line | The proxy's handler raised `IndexError` after the connection had been recorded as allowed; the client got no answer | `431`, recorded as refused, nothing recorded as allowed |
+| One failed `accept` in the proxy (no file descriptor left) | The proxy stopped accepting for the rest of the run: the server lost its network. Read from the source, not driven to it | It waits and accepts again |
+| A request to the launcher's signer with no line end | The launcher kept the whole line in memory, without limit. Read from the source | The bytes of a request are counted and dropped; one longer than 4096 bytes ends the channel, and the server's sign-in fails closed |
+| A folder put where the server's lock file belongs (`data/.singleton.lock`) | The next start ended with a traceback, inside the sandbox | It ends with a message that names the path |
+
+**Run for real after the changes**, from inside the sandbox on the host: the endless header
+answered `431`, the NUL name `400`, `example.com:443` `403`, and `graph.microsoft.com:443`
+still got its tunnel; the signer answered a short request and closed on a 50,000-byte one.
+
+**Held:** the name compared and the name connected to are the same string; ports other than
+443; `a.sharepoint.com.evil.com`, `evilsharepoint.com`, a numeric address, an absolute-form
+`GET`, a no-break space in the request line. What a signer request says changes nothing.
+
+**Left as it is:** a contained server can write any process number into
+`data/.singleton.lock.holder.pid`, and `status` then names that process when no contained
+run is recorded: a wrong line in a report, nothing more. A request ended with bare line
+feeds holds a proxy thread for 15 seconds. `:00443` is read as port 443.
+
+**How far this round went.** The proxy attacker drove the real proxy class with the outside
+connection replaced, not through the sandbox. The launcher attacker's probes that write to
+disk were refused by the tool that ran it, so what it reports about paths rests on reading
+the generated profile and the policy, and two of its experiments. Both ran on the same
+model as the author. This round is weaker evidence than the fourth.
+
+### The Linux sandbox attacked, on arm64, 2026-12-01
+
+A throwaway Ubuntu 24.04.5 virtual machine on an Apple silicon Mac (Tart; arm64, kernel 7.0,
+`bubblewrap` 0.9.0, `xdg-dbus-proxy`, the user's systemd and session bus, the AppArmor
+profile for `bwrap`), with the tree as changed after the fifth round. No agent was set up
+and no key store was running in it.
+
+- **The tests that attack a real sandbox ran there and passed** (`tests/sandbox`: 166 passed,
+  6 skipped, the skips being the macOS and Windows ones). This is the first run of the arm64
+  system-call filter on an arm64 kernel; before, it was checked only by the interpreter in
+  `tests/sandbox/test_seccomp.py`.
+- **The proxy changes, from inside the real sandbox, through the bridge:** the NUL name
+  answered `400`, the header without an end `431`, `example.com:443` `403`, and
+  `graph.microsoft.com:443` got its tunnel. A new test does the same on each pull request
+  (`test_the_proxy_reaches_only_listed_hosts_and_no_descriptor_is_taken`).
+- **A sixth round of attack, one independent agent with a shell in the sandbox and `sudo`
+  outside it to plant targets. No break.** Everything below was run, not read:
+
+| Tried from inside | Result |
+|---|---|
+| Read a file planted in the home directory; the session bus; `/proc/1/root`; `/etc/shadow`; `/dev/mem` | Not there, or refused |
+| Write to the home directory, `~/.entrabot/.env`, `runtime/containment.json`, the repository, the virtual environment, `/etc`, `/usr` | Read-only file system, each one |
+| 21 `CONNECT` requests: another host, another port, the bare `sharepoint.com`, look-alike names, a NUL, a tab, `127.0.0.1`, `169.254.169.254`, `[::1]`, a plain `GET`, a header without an end | Only `graph.microsoft.com:443` and `*.sharepoint.com:443` got a tunnel |
+| Through the D-Bus proxy: list names, start or find systemd, the portals and the key store, change the activation environment, take a name, eavesdrop, become a monitor, call a peer by its unique name | Only the bus driver answered, and it refused each |
+| System calls by arm64 number from a compiled program: `mount`, `unshare`, `setns`, `pivot_root`, `chroot`, `add_key`, `keyctl`, `ptrace`, `process_vm_readv`, `bpf`, `userfaultfd`, `perf_event_open`, `init_module`, `reboot`; `clone3`, `fsopen`, `open_tree`, `io_uring_setup`; a user namespace through `clone` | `EPERM`; the second group `ENOSYS`, as designed |
+| The setuid programs visible under `/usr` (`mount`, `sudo`, `su`, `fusermount3`) | No privilege: no-new-privileges is set |
+| Processes, abstract sockets, inherited descriptors | Only the sandbox's own processes; no abstract socket; standard input, output and error only |
+| A link and a Python file planted in the writable folders, a changed `.holder.pid` | Nothing the launcher reads or follows |
+
+**Changed after it:** `pidfd_getfd`, which takes an open file from another process, was not
+on the filter's list. The kernel refused it there for want of a capability, and only the
+sandbox's own processes are visible. It is on the list now. **Run for real after the
+change:** outside the sandbox a process took a descriptor from its own child; inside, `EPERM`.
+
+**Known and left:** `/proc/1/environ` is readable inside. Process 1 there is `bwrap`, and its
+environment is the server's own, the named list, with nothing of the shell's.
+
+**Not run in that machine:** the key store through the D-Bus proxy (none was running, so the
+one thing the proxy lets through was not exercised; it was on x86-64, above); an agent; the
+whole test suite; x86-64 for this round.
+
+### macOS, run for real without an agent, 2026-11-20
+
+On macOS 27.2.1 (Apple Silicon), the repository on a second volume, no agent set up. A probe
+in exactly the server's Seatbelt sandbox:
+
+- **Held:** the two Microsoft hosts answered through the proxy; another host, a direct
+  connection, `curl` without the proxy and name lookup were refused; the home directory,
+  `~/.ssh`, `~/Documents`, `/Users/Shared`, `/Volumes` and the repository's own volume root
+  could not be listed; writes to the repository, the home directory and `/tmp` were refused.
+- **Escape attempts refused:** `launchctl submit`, `launchctl bootstrap`, `crontab`, `at`,
+  `sudo`, a second permissive `sandbox-exec`.
+- **Found:** `open -a Calculator` started the app; an app started by Launch Services runs
+  outside the sandbox. A script written to the state folder and opened the same way did not
+  run, for a reason that was not established. The shell's environment was inherited.
+- **After denying Launch Services and Apple Events in the profile, and the named
+  environment:** `open` failed, `osascript` to another app failed with a permission error,
+  the shell's variable was not present, and the limits above still held.
+- **Readable, as documented:** `/etc/passwd`, a file in the real `/tmp`, and the login
+  keychain's item list (not the secrets).
+- **Not run:** the agent's sign-in on macOS with the new profile rules, or at all since the
+  branch was brought up to date with 0.3.1.
 
 ## What 0.3.1 rests on
 
@@ -265,9 +690,12 @@ It also showed that two computers running one agent with local memory both push 
 | Agent 365 registry through setup (0.3.0): the setup app's permission, the registration, its `--diagnose` line, teardown's delete | Unit-tested | Run for real (2026-11-15, Ubuntu 24.04): the permission and its consent check, the registration, `--diagnose`, the admin center listing, the script's delete, teardown's delete. Not run: a second computer joining a registered agent | Run for real (2026-11-15, Windows 11 Pro 25H2, built-in Administrator): the permission, the registration, `-Diagnose`, the admin center listing, telemetry, teardown's delete. Run for real: the takeover run's grant, on a first run. Not run: a standard user |
 | `status.sh` and `setup_delegated.sh` read `.env` as data | Run for real (the old scripts fail the tests, the new ones pass) | Unit-tested | n/a |
 | The full test suite | Every commit | Not run | CI (`test-windows`) on each pull request |
-| Process containment | Not in 0.2.0, 0.3.0 or 0.3.1: planned for 0.4.0 | Not in 0.2.0, 0.3.0 or 0.3.1 | Not in 0.2.0, 0.3.0 or 0.3.1 |
+| Process containment | Pre-release `v0.4.0-rc.1` (planned for 0.4.0): attacked and broken in three of five rounds, changed each time, and run for real with an agent in a throwaway Mac: sign-in, Teams, mail, files and the polls. Not run: an inbound push since the launcher began to hold the key (above) | Pre-release `v0.4.0-rc.1`: escaped, rebuilt, then run for real with an agent and attacked, then with Teams, mail and Files traffic, then attacked again on arm64 without an agent (above); the attack tests run in CI (`test-linux-sandbox`) | Not contained |
 
 ## Never run
+
+- Teams, mail and Files traffic from inside the Linux sandbox, and the MXC backend anywhere.
+- Containment on Windows (not implemented).
 
 - The Copilot SDK harness against a real Copilot runtime.
 - Registering the agent with 0.2.0's own `register_agent_instance.py --apply`, which needs a
