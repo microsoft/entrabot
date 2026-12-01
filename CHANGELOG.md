@@ -23,6 +23,7 @@ pre-release (`v0.4.0-rc.N`) is the way to try it; see `RELEASING.md`.
 
 - **Breaking:** on macOS, and on Linux with `bwrap` and `xdg-dbus-proxy` installed, `entrabot-mcp` runs the server inside an OS sandbox by default. The contained server gets only a named part of the environment it was started in (`ENTRABOT_*`, `PERSONA_SATI_*`, `PATH`, the locale and a few more); name anything else it needs in `ENTRABOT_SANDBOX_EXTRA_ENV`. Anything it needs outside the allowed paths or hosts is refused; a persona-sati token command that reads files elsewhere needs `ENTRABOT_SANDBOX_EXTRA_READ`. Set `ENTRABOT_CONTAINMENT=off` to restore the old behaviour.
 - Teams, mail and Files calls use the launcher's proxy when contained (`proxied_async_transport`); uncontained behaviour is unchanged.
+- For contributors: `scripts/macvm.sh` makes and deletes throwaway Macs (Tart virtual machines) for testing the macOS sandbox. See the containment guide.
 
 ### Fixed
 

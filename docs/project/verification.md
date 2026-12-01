@@ -276,6 +276,10 @@ Two things it reported that were not escapes, both then changed:
 | The launcher records each host the proxy opens a tunnel to, once a run, in `~/.entrabot/runtime/containment-connections.jsonl` | After the server's start: `graph.microsoft.com:443` and `login.microsoftonline.com:443` |
 | `ENTRABOT_SANDBOX_SHAREPOINT_HOSTS` replaces `*.sharepoint.com` with the hosts it names | Unit-tested only |
 
+**In a clean Mac (2026-12-01):** a macOS 27.2 virtual machine made by `scripts/macvm.sh`, with
+nothing of the host's but a copy of the tree: `tests/sandbox` passed (132 passed, the Linux
+and Windows ones skipped), the real-attack tests among them.
+
 **Not run:** a fourth round of attack after these last changes; a real agent's sign-in since the change (no agent is set up on this Mac), so the
 three hops, Graph, Teams, mail and the polls have not been run with the launcher holding the
 key; a delegated sign-in from inside (device code); a connection to the old listener from

@@ -138,3 +138,34 @@ user account's rights: it can read every file you can (your SSH keys, other proj
 data) and connect anywhere. Do this only to rule containment out while troubleshooting, and
 turn it back on afterwards. `--diagnose` and `./status.sh` report an uncontained server as a
 warning.
+
+## Testing the macOS sandbox in a throwaway Mac
+
+For contributors, on an Apple silicon Mac. `scripts/macvm.sh` makes macOS virtual machines
+with [Tart](https://tart.run) (`brew install openai/tools/tart`; Homebrew asks you to trust
+that tap first), so the sandbox can be attacked, or an agent set up, without touching the
+Mac you work on.
+
+```bash
+scripts/macvm.sh up            # create and start a Mac, copy this tree in, install it
+scripts/macvm.sh test          # run tests/sandbox in it
+scripts/macvm.sh run -- CMD    # run a command in its copy of the tree
+scripts/macvm.sh shell         # a shell in it
+scripts/macvm.sh down          # stop and delete it (--all: every Mac this script made)
+```
+
+- A name after the command makes or picks another Mac (`up 2`, `down 2`); the virtual
+  machines are called `entrabot-test-NAME`, and the script touches no other.
+- The Mac gets a copy of the working tree without `.env`, `.venv` or the setup state, so no
+  credential of your computer goes in. Only the repository is shared with it, read-only, and
+  the clipboard is not. Run `scripts/macvm.sh sync` after changing the tree.
+- The first `up` downloads the image, about 38 GB on disk; it stays in `~/.tart` after
+  `down`, and later Macs are cloned from it in under a minute. `tart prune` removes it.
+- `ENTRABOT_MACVM_IMAGE` picks another image, for example
+  `ghcr.io/cirruslabs/macos-tahoe-base:latest` for macOS 26. The default is macOS 27.
+- Apple lets two macOS virtual machines run at a time.
+
+Run for real on macOS 27.2.1: `up` took 51 seconds once the image was there, the Mac ran
+macOS 27.2, `tests/sandbox` passed in it (132 passed), and `down` left no virtual machine.
+Not run: an agent set up in such a Mac, and any image but the default.
+
