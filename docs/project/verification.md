@@ -5,7 +5,7 @@ real agent, on the system named. "Unit-tested" means covered by the test suite
 (`pytest -v && ruff check .`, which every commit must pass) with Graph, Entra and the operating
 system faked. Nothing here names a tenant, account or machine.
 
-Last updated: 2026-11-20, for 0.3.1 and the unreleased process containment (planned for 0.4.0).
+Last updated: 2026-12-01, for 0.3.1 and the 0.4.0 release candidate (process containment; not yet a release).
 
 ## Process containment (unreleased, planned for 0.4.0)
 

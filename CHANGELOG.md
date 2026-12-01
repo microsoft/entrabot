@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.4.0 (unreleased)
 
 Process containment of the MCP server. Run for real with an agent on macOS (before the
 changes below) and on Ubuntu 24.04. **The first Linux sandbox was escaped when it was attacked
