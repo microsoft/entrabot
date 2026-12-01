@@ -53,8 +53,8 @@ class TestHosts:
         own = "Contoso.sharepoint.com, contoso-my.sharepoint.com"
         policy = _policy(tmp_path, env={"ENTRABOT_SANDBOX_SHAREPOINT_HOSTS": own})
         assert "*.sharepoint.com" not in policy.allowed_hosts
-        assert "contoso.sharepoint.com" in policy.allowed_hosts
-        assert "contoso-my.sharepoint.com" in policy.allowed_hosts
+        assert set(policy.allowed_hosts) >= {"contoso.sharepoint.com", "contoso-my.sharepoint.com"}
+        assert host_allowed("contoso-my.sharepoint.com", policy.allowed_hosts)
         assert not host_allowed("attacker.sharepoint.com", policy.allowed_hosts)
         assert "*.sharepoint.com" in _policy(tmp_path).allowed_hosts  # the default stays
 
