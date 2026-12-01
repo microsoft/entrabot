@@ -115,3 +115,40 @@ def test_an_allowed_connection_is_reported(echo_port: int) -> None:
         proxy.stop()
     assert reply.startswith(b"HTTP/1.1 200")
     assert seen == [f"127.0.0.1:{echo_port}"]
+
+
+@pytest.mark.parametrize(
+    "target",
+    [
+        "example.com\x00.sharepoint.com:443",  # the resolver stops at the NUL: example.com
+        "example.com\x00graph.microsoft.com:443",
+        "example.com%00.sharepoint.com:443",
+        "example.com/.sharepoint.com:443",
+        "example.com#.sharepoint.com:443",
+        "example.com?.sharepoint.com:443",
+        "user@graph.microsoft.com:443",
+        "example.com\\.sharepoint.com:443",
+        "graph.microsoft.com:+443",  # int() takes these; a port is digits only
+        "graph.microsoft.com:4_43",
+        "graph.microsoft.com: 443",
+    ],
+)
+def test_a_target_that_is_not_a_plain_host_and_port_is_refused(target: str) -> None:
+    # Attacked for real on macOS 27: "example.com\0.sharepoint.com" ends with an allowed
+    # name, and the resolver, which stops at the NUL, connected to example.com.
+    reached: list[tuple] = []
+
+    def connect(address: tuple, timeout: float = 0) -> socket.socket:
+        reached.append(address)
+        raise OSError("nothing should be reached")
+
+    hosts = ["graph.microsoft.com", "*.sharepoint.com"]
+    proxy = AllowlistProxy(hosts, connect=connect)
+    port = proxy.start_tcp()
+    try:
+        reply = _ask(port, b"CONNECT " + target.encode("latin-1") + b" HTTP/1.1\r\n\r\n")
+    finally:
+        proxy.stop()
+    assert reply.startswith((b"HTTP/1.1 400", b"HTTP/1.1 403", b"HTTP/1.1 405")), reply
+    assert reached == []
+    assert proxy.refused

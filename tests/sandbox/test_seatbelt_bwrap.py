@@ -204,6 +204,7 @@ class TestSeatbeltProfile:
         ):
             assert text.index(f'(deny file-read* (subpath "{root}"))') < allow
         assert '(subpath "/private/var/db/timezone")' in text[allow:]
+        assert '(subpath "/private/var/select")' in text[allow:]
 
     @pytest.mark.skipif(not Path("/usr/bin/sandbox-exec").exists(), reason="macOS only")
     def test_the_accounts_caches_and_the_real_tmp_cannot_be_read_for_real(
@@ -230,6 +231,8 @@ class TestSeatbeltProfile:
                 " t(lambda: open('/private/var/log/system.log','rb').read(1)),"
                 " t(lambda: datetime.datetime.now(zoneinfo.ZoneInfo('Europe/Berlin'))),"
                 " t(lambda: open(sys.argv[3]+'/w','w').close()))\n"
+                "import subprocess\n"
+                "print(repr(subprocess.run(['/bin/sh','-c','true'],capture_output=True).stderr))\n"
             )
             result = subprocess.run(
                 seatbelt.command(
@@ -248,7 +251,8 @@ class TestSeatbeltProfile:
                 text=True,
                 timeout=30,
             )
-        assert result.stdout.split() == ["deny", "deny", "deny", "ok", "ok"], result.stderr
+        # /bin/sh starts without a complaint about /private/var/select/sh.
+        assert result.stdout.split() == ["deny", "deny", "deny", "ok", "ok", "b''"], result.stderr
 
     def test_reads_are_also_denied_under_users_and_volumes(self, tmp_path: Path) -> None:
         # Other volumes (an external disk, a second data volume holding other projects) and

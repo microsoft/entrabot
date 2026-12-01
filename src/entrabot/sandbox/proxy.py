@@ -12,16 +12,18 @@ from __future__ import annotations
 import contextlib
 import logging
 import os
+import re
 import socket
 import threading
 from collections.abc import Callable, Sequence
 from pathlib import Path
 
-from entrabot.sandbox.policy import host_allowed
+from entrabot.sandbox.policy import host_allowed, is_host_name
 
 log = logging.getLogger(__name__)
 
 _MAX_HEADER = 8192
+_TARGET = re.compile(r"([A-Za-z0-9.-]+):([0-9]{1,5})\Z")
 _CONNECT_TIMEOUT = 15.0
 
 
@@ -119,13 +121,15 @@ class AllowlistProxy:
             self._refuse(client, "405 Method Not Allowed", f"non-CONNECT request {parts[:1]}")
             return
         target = parts[1]
-        host, _, port_text = target.rpartition(":")
-        host = host.strip("[]")
-        try:
-            port = int(port_text)
-        except ValueError:
+        # A plain name and a port in digits, nothing else. What is compared with the list
+        # must be exactly what is connected to: a name with a NUL byte in it compared as one
+        # host and resolved as another (see policy.is_host_name).
+        match = _TARGET.match(target)
+        if match is None or not is_host_name(match.group(1).lower().rstrip(".")):
             self._refuse(client, "400 Bad Request", f"bad target {target!r}")
             return
+        host = match.group(1).lower().rstrip(".")
+        port = int(match.group(2))
         if port not in self.allowed_ports or not host_allowed(host, self.allowed_hosts):
             self._refuse(client, "403 Forbidden", f"{host}:{port}")
             return

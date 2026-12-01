@@ -137,8 +137,8 @@ attacked for real, a process inside read a keychain item that was not Entrabot's
 delegated-only setup has no certificate and keeps MSAL's cache in the Keychain, so it alone
 still gets the keychain folder and `com.apple.SecurityServer`.
 
-Run for real on macOS 27 with a test certificate, and attacked; not yet with a real agent
-(see the [Verification Record](../project/verification.md)).
+Run for real on macOS 27.2 with a licensed agent in a throwaway virtual machine, and attacked
+in four rounds (see the [Verification Record](../project/verification.md)).
 Settings, checks and how to turn it off: [Process Containment](../guides/containment.md).
 
 ## Default paths

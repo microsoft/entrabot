@@ -280,12 +280,59 @@ Two things it reported that were not escapes, both then changed:
 nothing of the host's but a copy of the tree: `tests/sandbox` passed (132 passed, the Linux
 and Windows ones skipped), the real-attack tests among them.
 
-**Not run:** a fourth round of attack after these last changes; a real agent's sign-in since the change (no agent is set up on this Mac), so the
-three hops, Graph, Teams, mail and the polls have not been run with the launcher holding the
-key; a delegated sign-in from inside (device code); a connection to the old listener from
-another machine; system services that raise a permission prompt (location, screen capture,
-microphone), which the first attack left alone; Intel Macs; and no person other than the
-author has attacked it.
+**Not run on this Mac:** a real agent (none is set up on it); see the next section.
+
+### A real agent in a throwaway Mac, and a fourth round of attack, 2026-12-01
+
+A macOS 27.2 virtual machine made by `scripts/macvm.sh`, holding nothing of the host's but a
+copy of the tree. Setup joined it to a licensed agent with a device-code sign-in (exit `0`;
+the certificate key in the virtual Mac's own keychain). With the launcher holding that key:
+
+| Step, from inside the sandbox | Result |
+|---|---|
+| `python -m entrabot.sandbox.selftest` | Exit `0`: the three-hop sign-in through the launcher's signer, `GET /me` answered as the agent, the four refusals held |
+| The real server over MCP: `whoami` | `authenticated`, `"containment": "seatbelt"` |
+| Teams: open the chat with the sponsor, placeholder, send, read back, delete the placeholder | All answered; the message read back wrapped as external content |
+| `send_email` to the sponsor | Sent |
+| `list_recent_files` | Returned files |
+| Background polls | Mail, chat discovery and the 5-second Teams poll started; 47 requests answered 200, none refused |
+| Hosts reached (the launcher's record) | `login.microsoftonline.com` and `graph.microsoft.com` only |
+
+**Found on the way:** with `/private/var` hidden, `/bin/sh` printed "Error opening
+/private/var/select/sh" on every start. That folder is allowed back, and a test checks the
+shell starts without a word.
+
+**A fourth round of attack, a fifth independent agent, inside that Mac** (so it could kill
+processes, raise permission prompts and use the real agent's signer). **One break, of the
+proxy, on Linux as much as macOS:**
+
+| Attack from inside | Result |
+|---|---|
+| `CONNECT example.com\0.sharepoint.com:443` (a NUL byte in the name) | **A tunnel to `example.com`.** The name ends with an allowed one, so the list let it through; the resolver stops at the NUL, so the connection went to `example.com`. A TLS handshake completed and the forbidden host answered `200`. Any allowed name worked as the suffix. Reproduced by hand on the host |
+
+**Changed:** the proxy accepts a target only as a plain name (letters, digits, hyphens, dots)
+and a port in digits, and the list matches nothing that is not such a name. **Run for real
+after the change**, in the Mac and on the host: both NUL forms answered `400` and were
+recorded as refused; `graph.microsoft.com:443` still got its tunnel; the agent's self-test
+still exited `0`.
+
+**Held in that round:** the certificate key and the keychain item (`security`, compiled
+`SecItemCopyMatching`, the keychain file, 19 system services by name, `task_for_pid` on the
+launcher); both planted files by every path tried; writes outside the five folders and every
+way of replacing one; `launchctl` (13 subcommands), `open`, `osascript`; direct TCP, UDP,
+ICMP, DNS, loopback (`ssh` on port 22 of the Mac itself), listening on any socket; signals
+to the launcher and to a process started for the purpose, which survived; the clipboard.
+The signer gave the same fixed assertion whatever was sent (20 in 0.4 seconds: there is no
+rate limit). The launcher's start-up environment did not hold the shell's secret; the
+shell's own did (the documented limit).
+
+**Afterwards:** teardown in the Mac exited `0` and removed its certificate from the
+Blueprint, which is back to the four it had; the Mac was deleted.
+
+**Not run:** an attack since the proxy change; inbound pushes on macOS since the key moved
+(a Teams reply or a mail from the sponsor); reading a mail by ID; reading or sharing a file;
+a delegated sign-in from inside (device code); a connection to the old listener from another
+machine; Intel Macs; and no person other than the author has attacked it.
 
 ### macOS, run for real without an agent, 2026-11-20
 

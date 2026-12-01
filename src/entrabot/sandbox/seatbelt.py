@@ -88,9 +88,13 @@ HIDDEN_ROOTS: tuple[Path, ...] = (
     Path("/Library/Application Support"),
     Path("/Library/Caches"),
 )
-# What Python needs back from those (measured: the server starts, keeps time in any zone and
-# reaches Graph with only this).
-SYSTEM_READABLE: tuple[Path, ...] = (Path("/private/var/db/timezone"),)
+# What is needed back from those (measured: the server starts, keeps time in any zone and
+# reaches Graph with the first; /bin/sh reads the second to choose its shell, and says
+# "Error opening /private/var/select/sh" on every start without it).
+SYSTEM_READABLE: tuple[Path, ...] = (
+    Path("/private/var/db/timezone"),
+    Path("/private/var/select"),
+)
 # The one service a keychain read needs (measured on macOS 27).
 KEY_SERVICE = "com.apple.SecurityServer"
 

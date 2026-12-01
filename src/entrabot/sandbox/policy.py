@@ -17,6 +17,7 @@ Derived from configuration and from what the code calls, never from the model:
 from __future__ import annotations
 
 import os
+import re
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
@@ -49,10 +50,23 @@ class ContainmentPolicy:
     allowed_hosts: tuple[str, ...]
 
 
+_LABEL = r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?"
+_HOST_NAME = re.compile(rf"(?=.{{1,253}}\Z){_LABEL}(?:\.{_LABEL})*\Z")
+
+
+def is_host_name(name: str) -> bool:
+    """Is *name* a plain DNS name or IPv4 address: letters, digits, hyphens and dots only?
+
+    Anything else is not a name to compare. Attacked for real on macOS 27:
+    ``example.com\\0.sharepoint.com`` ends with an allowed name, and the resolver, which stops
+    at the NUL byte, connected to ``example.com``."""
+    return bool(_HOST_NAME.match(name))
+
+
 def host_allowed(host: str, allowed: Sequence[str]) -> bool:
     """Is *host* one of *allowed*? ``*.example.com`` covers subdomains, not the domain."""
-    name = host.strip().lower().rstrip(".")
-    if not name:
+    name = host.lower().rstrip(".")
+    if not is_host_name(name):
         return False
     for entry in allowed:
         pattern = entry.strip().lower()

@@ -98,6 +98,22 @@ class TestHosts:
     def test_matching(self, host: str, allowed: bool) -> None:
         assert host_allowed(host, ("graph.microsoft.com", "*.sharepoint.com")) is allowed
 
+    @pytest.mark.parametrize(
+        "host",
+        [
+            "example.com\x00.sharepoint.com",
+            "example.com\x00graph.microsoft.com",
+            "example.com/.sharepoint.com",
+            "exa mple.sharepoint.com",
+            "example.com\t.sharepoint.com",
+            "-x.sharepoint.com",
+            "x..sharepoint.com",
+            "é.sharepoint.com",
+        ],
+    )
+    def test_a_name_that_is_not_a_host_name_matches_nothing(self, host: str) -> None:
+        assert host_allowed(host, ("graph.microsoft.com", "*.sharepoint.com")) is False
+
 
 class TestPaths:
     def test_read_only_repo_and_venv_read_write_state_only(self, tmp_path: Path) -> None:
