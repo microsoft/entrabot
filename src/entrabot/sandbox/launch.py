@@ -284,13 +284,12 @@ def describe_running(state_root: Path | None = None) -> tuple[str, str]:
 def _lock_holder() -> int | None:
     """The PID holding the server's single-instance lock, when that process is alive."""
     try:
-        from entrabot.singleton import default_lock_path
+        from entrabot import singleton
 
-        lock = default_lock_path()
-        pid = int(lock.with_suffix(lock.suffix + ".holder.pid").read_text().strip())
+        pid = singleton._read_holder_pid(singleton.default_lock_path())
     except (OSError, ValueError, ImportError):
         return None
-    return pid if _alive(pid) else None
+    return pid if pid is not None and _alive(pid) else None
 
 
 def _alive(pid: int) -> bool:
@@ -356,6 +355,127 @@ def _clear_status(state_root: Path, pid: int) -> None:
             _status_path(state_root).unlink()
 
 
+REFUSALS_FILE = Path("runtime") / "containment-refusals.jsonl"
+
+
+def refusals_path(state_root: Path) -> Path:
+    """Where refused connections are recorded: beside the status record, in a folder only
+    the launcher writes. In the log folder the contained server could rewrite the record,
+    or put a link in its place and have the launcher append to any file of the user's."""
+    return state_root / REFUSALS_FILE
+
+
+CONNECTIONS_FILE = Path("runtime") / "containment-connections.jsonl"
+
+
+def connections_path(state_root: Path) -> Path:
+    """Where the hosts the server reached are recorded, once a run each."""
+    return state_root / CONNECTIONS_FILE
+
+
+def _append_record(path: Path, record: dict) -> None:
+    """Append one line. Never through a link, and never fatal to the proxy."""
+    line = json.dumps({"at": time.time(), **record}) + "\n"
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        flags = os.O_WRONLY | os.O_APPEND | os.O_CREAT | getattr(os, "O_NOFOLLOW", 0)
+        fd = os.open(path, flags, 0o600)
+    except OSError:
+        return
+    with os.fdopen(fd, "a", encoding="utf-8") as fh:
+        fh.write(line)
+
+
+def record_refusal(path: Path, what: str) -> None:
+    _append_record(path, {"refused": what})
+
+
+def connection_recorder(path: Path) -> Callable[[str], None]:
+    """Records each host the proxy opens a tunnel to, the first time in this run. The proxy
+    sees names only, so this is the one trace of a tunnel to an allowed host that the server
+    was not meant to use (another tenant under ``*.sharepoint.com``, say)."""
+    import threading
+
+    seen: set[str] = set()
+    lock = threading.Lock()
+
+    def record(what: str) -> None:
+        with lock:
+            if what in seen:
+                return
+            seen.add(what)
+        _append_record(path, {"allowed": what})
+
+    return record
+
+
+CLEAN_ENV = "ENTRABOT_LAUNCHER_ENV_CLEAN"
+_LAUNCHER_KEEPS = frozenset({"TMPDIR", "__CF_USER_TEXT_ENCODING"})
+
+
+def clean_launcher_env(
+    env: Mapping[str, str], *, platform: str, backend: str | None
+) -> dict[str, str] | None:
+    """The environment the launcher should start itself again with, or None to carry on.
+
+    On macOS a contained process can read the start-up environment of another process of
+    the same user by its number (``sysctl kern.procargs2``; no Seatbelt rule tried stops
+    it), and the launcher is its parent. So before it starts the server the launcher
+    replaces itself with one whose environment holds only what the server gets anyway.
+    This does not protect the shell or MCP host that started the launcher."""
+    if platform != "darwin" or backend is None or env.get(CLEAN_ENV):
+        return None
+    cleaned = child_env(env)
+    cleaned.update({name: env[name] for name in _LAUNCHER_KEEPS if name in env})
+    cleaned[CLEAN_ENV] = "1"
+    return cleaned
+
+
+def refuse_linked_folders(paths) -> None:
+    """Stop the start when a folder the sandbox may write is a link or not a folder.
+
+    The sandbox's rules are written for where these paths lead. A contained server that
+    managed to replace one with a link (to the home directory, say) would have the next
+    start make the link's target writable. Fail closed."""
+    for path in paths:
+        if os.path.islink(path) or not os.path.isdir(path):
+            raise SystemExit(
+                f"[entrabot] {path} is a link or not a folder. The server writes there when "
+                "contained, so it must be a real folder. Look at what it is, remove it, and "
+                "start again."
+            )
+
+
+def launcher_holds_key(backend: str, config) -> bool:
+    """Does the launcher keep the certificate key and sign for the contained server?
+
+    Under Seatbelt, for an agent: then the sandbox has no way to the keychain. A
+    delegated-only setup has no certificate, and keeps its sign-in cache in the keychain.
+    """
+    return bool(
+        backend == "seatbelt"
+        and config.blueprint_app_id
+        and config.tenant_id
+        and not config.skip_provisioning
+    )
+
+
+def _assertion_builder(config) -> Callable[[], str]:
+    def build() -> str:
+        from entrabot.errors import AgentIDNotAvailable
+        from entrabot.sandbox import signer
+        from entrabot.tools import teams
+
+        try:
+            return teams._build_local_blueprint_assertion(
+                config, teams._token_url(config.tenant_id)
+            )
+        except AgentIDNotAvailable as exc:
+            raise signer.SignerError(str(exc)) from exc
+
+    return build
+
+
 def _short_socket_path() -> Path:
     # A Unix socket path is limited to about 100 bytes; the state directory may be longer.
     base = os.environ.get("XDG_RUNTIME_DIR") or "/tmp"
@@ -392,6 +512,11 @@ def maybe_contain(argv: list[str] | None = None) -> int | None:
             )
         return None
     inner = [sys.executable, "-m", "entrabot.mcp_server", *(argv or sys.argv[1:])]
+    cleaned = clean_launcher_env(os.environ, platform=sys.platform, backend=choice.backend)
+    if cleaned is not None:
+        sys.stdout.flush()
+        sys.stderr.flush()
+        os.execve(inner[0], inner, cleaned)  # noqa: S606 - this interpreter, this module
     return run_contained(choice.backend, config, state_root, home, inner)
 
 
@@ -407,7 +532,7 @@ def run_contained(
     """Run *inner* contained by *backend* behind the allowlisting proxy; its exit code."""
     import platformdirs
 
-    from entrabot.sandbox import bwrap, dbusproxy, mxc, seatbelt, seccomp
+    from entrabot.sandbox import bwrap, dbusproxy, mxc, seatbelt, seccomp, signer
     from entrabot.sandbox.policy import build_policy
     from entrabot.sandbox.proxy import AllowlistProxy
 
@@ -423,13 +548,13 @@ def run_contained(
     )
     for path in (*policy.read_write, policy.temp_dir):
         path.mkdir(parents=True, exist_ok=True)
-    refusals = Path(config.log_dir) / "containment-refusals.jsonl"
-
-    def record_refusal(what: str) -> None:
-        with refusals.open("a", encoding="utf-8") as fh:
-            fh.write(json.dumps({"at": time.time(), "refused": what}) + "\n")
-
-    proxy = AllowlistProxy(policy.allowed_hosts, on_refusal=record_refusal)
+    refuse_linked_folders((*policy.read_write, policy.temp_dir))
+    refusals = refusals_path(state_root)
+    proxy = AllowlistProxy(
+        policy.allowed_hosts,
+        on_refusal=lambda what: record_refusal(refusals, what),
+        on_allowed=connection_recorder(connections_path(state_root)),
+    )
     env = child_env(os.environ)
     env.update(
         {
@@ -450,6 +575,8 @@ def run_contained(
     dbus_proxy: dbusproxy.DbusProxy | None = None
     profile_path: Path | None = None
     inherited: tuple[int, ...] = ()
+    key_signer: signer.Signer | None = None
+    env.pop(signer.FD_ENV, None)
     if backend == "bwrap":
         socket_path = _short_socket_path()
         proxy.start_unix(socket_path)
@@ -494,15 +621,28 @@ def run_contained(
         port = proxy.start_tcp()
         use_proxy(port)
         if backend == "seatbelt":
-            profile_path = policy.temp_dir / f"seatbelt-{os.getpid()}.sb"
-            profile_path.write_text(seatbelt.profile(policy, proxy_port=port), encoding="utf-8")
+            # In a folder of the launcher's own: in the server's temporary folder another
+            # contained server could put a link at this name, or change the profile
+            # between its writing and its reading.
+            profile_path = Path(tempfile.mkdtemp(prefix="entrabot-profile-")) / "seatbelt.sb"
+            key_outside = launcher_holds_key(backend, config)
+            if key_outside:
+                key_signer = signer.Signer(_assertion_builder(config))
+                env[signer.FD_ENV] = str(key_signer.start())
+            profile_path.write_text(
+                seatbelt.profile(policy, proxy_port=port, key_store=not key_outside),
+                encoding="utf-8",
+            )
             command = seatbelt.command(profile_path, inner)
         else:
             command = mxc.command(policy, proxy_port=port, inner_argv=inner, env=env)
 
-    child = subprocess.Popen(command, env=env, pass_fds=inherited)
+    signer_fds = (int(env[signer.FD_ENV]),) if key_signer is not None else ()
+    child = subprocess.Popen(command, env=env, pass_fds=(*inherited, *signer_fds))
     for fd in inherited:
         os.close(fd)
+    if key_signer is not None:
+        key_signer.child_started()
     if record_status:
         write_status(
             state_root,
@@ -527,6 +667,8 @@ def run_contained(
         return child.wait()
     finally:
         proxy.stop()
+        if key_signer is not None:
+            key_signer.stop()
         if dbus_proxy is not None:
             dbus_proxy.stop()
         if record_status:
@@ -541,3 +683,4 @@ def run_contained(
         if profile_path is not None:
             with contextlib.suppress(OSError):
                 profile_path.unlink()
+                profile_path.parent.rmdir()

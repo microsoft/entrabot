@@ -48,7 +48,121 @@ class TestSeatbeltProfile:
         )
         assert os.path.realpath(tmp_path / "repo") not in allow_write
         assert os.path.realpath(tmp_path / "home" / ".entrabot") in allow_write
-        assert f"{home}/Library/Keychains" in text  # the key store's client-side file
+        assert "Keychains" not in text  # the launcher holds the key
+
+    def test_system_services_are_denied_and_none_is_allowed_back(self, tmp_path: Path) -> None:
+        # Attacked for real on macOS 27: with every Mach service reachable, a process inside
+        # read another program's keychain item (through securityd) and the clipboard.
+        text = seatbelt.profile(_policy(tmp_path), proxy_port=1)
+        assert text.index("(deny mach-lookup)") > text.index("(allow default)")
+        assert "(allow mach-lookup" not in text
+
+    def test_the_key_store_is_reachable_only_when_asked_for(self, tmp_path: Path) -> None:
+        # A delegated-only setup keeps its sign-in cache in the keychain (MSAL).
+        text = seatbelt.profile(_policy(tmp_path), proxy_port=1, key_store=True)
+        home = os.path.realpath(tmp_path / "home")
+        assert f"{home}/Library/Keychains" in text
+        allow = '(allow mach-lookup (global-name "com.apple.SecurityServer"))'
+        assert text.index(allow) > text.index("(deny mach-lookup)")
+        assert text.count("(allow mach-lookup") == 1
+
+    def test_a_writable_folder_cannot_itself_be_replaced(self, tmp_path: Path) -> None:
+        # Run for real on macOS 27: a process inside renamed a writable folder and put a
+        # link to the home directory in its place; the next start would have resolved the
+        # link and made the home directory writable.
+        text = seatbelt.profile(_policy(tmp_path), proxy_port=1)
+        allow = text.index("(allow file-write* ")
+        for folder in _policy(tmp_path).read_write:
+            deny = f'(deny file-write* (literal "{os.path.realpath(folder)}"))'
+            assert text.index(deny) > allow
+
+    def test_other_processes_cannot_be_looked_at(self, tmp_path: Path) -> None:
+        # Attacked for real on macOS 27: a process inside listed 877 processes and read the
+        # launcher's path. The rules stop listing and proc_pidinfo. They do NOT stop
+        # sysctl kern.procargs2 on a process whose number is guessed: no Seatbelt rule tried
+        # did (see the module's text), so that stays a documented limit.
+        text = seatbelt.profile(_policy(tmp_path), proxy_port=1)
+        order = [
+            text.index("(allow default)"),
+            text.index("(deny process-info*)"),
+            text.index("(allow process-info* (target self))"),
+        ]
+        assert order == sorted(order)
+
+    def test_it_cannot_listen(self, tmp_path: Path) -> None:
+        # Seatbelt's (local ip "localhost:*") matches every local address: measured on
+        # macOS 27, a listener bound to 0.0.0.0 took a connection from the LAN.
+        text = seatbelt.profile(_policy(tmp_path), proxy_port=1)
+        assert "network-bind" not in text
+        assert "network-inbound" not in text
+
+    def test_it_can_signal_only_itself_and_what_it_started(self, tmp_path: Path) -> None:
+        text = seatbelt.profile(_policy(tmp_path), proxy_port=1)
+        order = [
+            text.index("(deny signal)"),
+            text.index("(allow signal (target self))"),
+            text.index("(allow signal (target children))"),
+        ]
+        assert order == sorted(order)
+
+    @pytest.mark.skipif(not Path("/usr/bin/sandbox-exec").exists(), reason="macOS only")
+    def test_services_listening_and_signals_are_refused_for_real(self, tmp_path: Path) -> None:
+        policy = _policy(tmp_path)
+        for path in (*policy.read_only, *policy.read_write):
+            path.mkdir(parents=True, exist_ok=True)
+        profile = tmp_path / "p.sb"
+        profile.write_text(seatbelt.profile(policy, proxy_port=9, hidden_roots=(policy.home,)))
+        victim = subprocess.Popen(["/bin/sleep", "60"])
+        probe = (
+            "import os,signal,socket,subprocess,sys\n"
+            "def t(f):\n"
+            "  try: return 'ok' if f() in (None, 0) else 'deny'\n"
+            "  except Exception: return 'deny'\n"
+            "def listen(a):\n"
+            "  s=socket.socket(); s.bind((a,0)); s.listen(1)\n"
+            "def child():\n"
+            "  p=subprocess.Popen(['/bin/sleep','30']); p.terminate(); p.wait()\n"
+            "def list_processes():\n"
+            "  import ctypes\n"
+            "  libproc=ctypes.CDLL('/usr/lib/libproc.dylib')\n"
+            "  return 0 if libproc.proc_listallpids(None,0) > 1 else 1\n"
+            "state=sys.argv[2]\n"
+            "def swap():\n"
+            "  os.rename(state, state+'.old'); os.symlink('/', state)\n"
+            "def settings():\n"
+            "  with open(os.path.dirname(state)+'/global.env','w') as f:\n"
+            "    f.write('ENTRABOT_CONTAINMENT=off')\n"
+            "print(t(list_processes), t(swap), t(settings),"
+            " t(lambda: open(state+'/w','w').close()))\n"
+            "print(t(lambda: subprocess.run(['/usr/bin/security','list-keychains'],"
+            "capture_output=True,timeout=20).returncode),"
+            " t(lambda: subprocess.run(['/usr/bin/pbpaste'],capture_output=True,"
+            "timeout=20).returncode),"
+            " t(lambda: listen('127.0.0.1')), t(lambda: listen('0.0.0.0')),"
+            " t(lambda: os.kill(int(sys.argv[1]), signal.SIGTERM)), t(child))\n"
+        )
+        try:
+            result = subprocess.run(
+                seatbelt.command(
+                    profile,
+                    [sys.executable, "-I", "-c", probe, str(victim.pid), str(policy.read_write[0])],
+                ),
+                capture_output=True,
+                text=True,
+                timeout=60,
+            )
+            # Listing the user's processes, replacing a writable folder, a file beside the
+            # writable folders (where the launcher's settings are): refused. A file in a
+            # writable folder: allowed. Then services, listening and signals.
+            assert result.stdout.split() == [
+                *["deny", "deny", "deny", "ok"],
+                *["deny", "deny", "deny", "deny", "deny", "ok"],
+            ], result.stderr
+            assert not Path(str(policy.read_write[0]) + ".old").exists()
+            assert victim.poll() is None, "a process outside the sandbox was signalled"
+        finally:
+            victim.kill()
+            victim.wait()
 
     def test_starting_programs_outside_and_scripting_other_apps_are_denied(
         self, tmp_path: Path
@@ -73,6 +187,68 @@ class TestSeatbeltProfile:
             timeout=30,
         )
         assert result.returncode != 0, result.stdout + result.stderr
+
+    def test_the_systems_own_data_folders_are_hidden_too(self, tmp_path: Path) -> None:
+        # Attacked for real on macOS 27: /private/var/folders holds the account's own app
+        # caches and temporary files, outside the home directory, and 876 of 876 files tried
+        # there could be opened from inside. Python needs only the time-zone data.
+        text = seatbelt.profile(_policy(tmp_path), proxy_port=1)
+        allow = text.index("(allow file-read* ")
+        for root in (
+            "/private/var",
+            "/private/tmp",
+            "/Library/Logs",
+            "/Library/Preferences",
+            "/Library/Application Support",
+            "/Library/Caches",
+        ):
+            assert text.index(f'(deny file-read* (subpath "{root}"))') < allow
+        assert '(subpath "/private/var/db/timezone")' in text[allow:]
+
+    @pytest.mark.skipif(not Path("/usr/bin/sandbox-exec").exists(), reason="macOS only")
+    def test_the_accounts_caches_and_the_real_tmp_cannot_be_read_for_real(
+        self, tmp_path: Path
+    ) -> None:
+        import tempfile
+
+        policy = _policy(tmp_path)
+        for path in (*policy.read_only, *policy.read_write):
+            path.mkdir(parents=True, exist_ok=True)
+        profile = tmp_path / "p.sb"
+        profile.write_text(seatbelt.profile(policy, proxy_port=9))
+        # tmp_path is under /private/var/folders: beside the policy's folders, not in them.
+        (tmp_path / "another-apps-cache.txt").write_text("private")
+        with tempfile.NamedTemporaryFile("w", dir="/private/tmp", suffix=".txt") as real_tmp:
+            real_tmp.write("private")
+            real_tmp.flush()
+            probe = (
+                "import sys,datetime,zoneinfo\n"
+                "def t(f):\n"
+                "  try: f(); return 'ok'\n"
+                "  except Exception: return 'deny'\n"
+                "print(t(lambda: open(sys.argv[1]).read()), t(lambda: open(sys.argv[2]).read()),"
+                " t(lambda: open('/private/var/log/system.log','rb').read(1)),"
+                " t(lambda: datetime.datetime.now(zoneinfo.ZoneInfo('Europe/Berlin'))),"
+                " t(lambda: open(sys.argv[3]+'/w','w').close()))\n"
+            )
+            result = subprocess.run(
+                seatbelt.command(
+                    profile,
+                    [
+                        sys.executable,
+                        "-I",
+                        "-c",
+                        probe,
+                        str(tmp_path / "another-apps-cache.txt"),
+                        real_tmp.name,
+                        str(policy.read_write[0]),
+                    ],
+                ),
+                capture_output=True,
+                text=True,
+                timeout=30,
+            )
+        assert result.stdout.split() == ["deny", "deny", "deny", "ok", "ok"], result.stderr
 
     def test_reads_are_also_denied_under_users_and_volumes(self, tmp_path: Path) -> None:
         # Other volumes (an external disk, a second data volume holding other projects) and

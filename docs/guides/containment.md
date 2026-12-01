@@ -12,7 +12,7 @@ to turn it off. For the design, see [Security Boundaries](../architecture/securi
 
 | Platform | Sandbox | Status |
 |---|---|---|
-| macOS | Seatbelt (`sandbox-exec`) with a profile generated at each start | On by default. Verified by running the full server on macOS: sign-in, Graph reads, the background polls and the refusals below. |
+| macOS | Seatbelt (`sandbox-exec`) with a profile generated at each start | On by default. An earlier profile was run for real with an agent: sign-in, Graph reads, the background polls and the refusals below. That profile was then attacked and broken (a keychain item of another program and the clipboard were read from inside), and changed: no system service is reachable, it cannot listen, and for an agent the launcher keeps the certificate key outside the sandbox. The changed sandbox has been run for real with a test certificate and attacked again, but **not yet with a real agent**; see the [Verification Record](../project/verification.md). |
 | Linux | bubblewrap (`bwrap`) with `xdg-dbus-proxy` and a system-call filter | On by default when both programs are installed, the system lets `bwrap` create a sandbox, and the machine is x86-64 or arm64. Run for real on Ubuntu 24.04 (x86-64) with a throwaway agent: the agent signed in inside the sandbox, the server answered over MCP as the agent, and attacks from inside the sandbox failed. A licensed agent then sent and read a Teams message, sent mail and listed files from inside it. Inbound Teams messages and mail from the sponsor were pushed to the host. Not run there: arm64, other distributions. Otherwise (for example stock Ubuntu 24.04; see [troubleshooting](../troubleshooting/containment.md#linux-bwrap-is-installed-but-the-server-is-not-contained)) the server runs uncontained and says so. |
 | Windows | none | Not contained. The server runs with all of its user's rights. |
 | Any | Microsoft eXecution Container (MXC) | Used first when its executor is installed and trusted. Implemented and unit-tested, not yet run. |
@@ -20,11 +20,17 @@ to turn it off. For the design, see [Security Boundaries](../architecture/securi
 ## What the contained server can do
 
 **Read:** the repository and its virtual environment, Entrabot's state (`~/.entrabot`), the
-sign-in cache, and on macOS `~/Library/Keychains` (the certificate key is read from the login
-keychain in the server's own process). Nothing else under your home directory. On macOS also
+sign-in cache. Nothing else under your home directory. On macOS an agent's certificate key
+stays outside: the launcher reads it and gives the contained server the signed sign-in
+assertions it asks for, so the sandbox has no way to the keychain. (A delegated-only setup,
+with no agent, keeps its sign-in cache in the keychain, and only then is
+`~/Library/Keychains` and the key service allowed.) On macOS also
 nothing else under `/Users` or `/Volumes`, so other users' folders, `/Users/Shared` and other
-disks are out of reach. System folders (`/System`, `/usr`, `/Library`, `/opt`, `/private`,
-including `/tmp`) stay readable, because Python and its libraries load from there. On Linux
+disks are out of reach. The system's programs and libraries (`/System`, `/usr`, `/Library`,
+`/opt`, `/private/etc`, `/Applications`) stay readable, because Python and its libraries load
+from there. Its folders of variable data do not: `/private/var` (which holds your account's
+app caches and temporary files, under `/private/var/folders`), the real `/tmp`, and `Logs`,
+`Preferences`, `Application Support` and `Caches` under `/Library`. On Linux
 only `/usr`, `/etc` and the `/bin`, `/sbin` and `/lib*` folders are there besides the allowed
 ones: other users' folders, other disks, `/run` and `/var` do not exist inside the sandbox.
 
@@ -34,12 +40,24 @@ and GPG agents, Docker), can't create namespaces or mounts of its own, and reach
 keyring through a filtering proxy that passes calls to the key store and nothing else. On
 macOS it can't open files or apps through Launch Services (`open`) or send Apple Events.
 
+**Other processes (macOS):** the server cannot list them, signal them or read their details,
+with one exception that could not be closed: by guessing a process number it can read the
+command line and start-up environment of any program of yours that is not one of Apple's
+own, which includes the shell or MCP host that started Entrabot. (The launcher itself restarts with a cleaned environment, so it holds nothing the server does not get.) Do not keep a secret in the
+environment of a program running under the same account, or run the agent under an account
+of its own. On Linux the server sees no process but its own.
+
 **Environment:** its own settings (`ENTRABOT_*`, `PERSONA_SATI_*`), `PATH`, the language
 settings and a few more. Other variables in the shell or MCP host that started it, such as a
 token for another service, are not passed on.
 
-**Write:** Entrabot's state and the sign-in cache only. Not the repository, not the rest of
-your home directory, not `/tmp` (the server's `TMPDIR` points inside its state).
+**Write:** only the folders the server writes: its logs, audit records, data and temporary
+files (`~/.entrabot/logs`, `audit`, `data` and `tmp`, or wherever you moved them) and the
+sign-in cache. Not `~/.entrabot` itself: the launcher reads its settings there
+(`global.env`, `.env`) and keeps its own records in `~/.entrabot/runtime`, and a server that
+could write those could turn containment off for the next start. Not the repository, not the
+rest of your home directory, not `/tmp` (the server's `TMPDIR` points inside its state). If
+one of the writable folders turns out to be a link, the server does not start.
 
 **Connect:** only through a proxy that the launcher runs outside the sandbox. The proxy opens
 TLS tunnels on port 443 to these hosts and refuses everything else:
@@ -47,7 +65,10 @@ TLS tunnels on port 443 to these hosts and refuses everything else:
 - `login.microsoftonline.com`
 - `graph.microsoft.com`
 - `agent365.svc.cloud.microsoft` (Work IQ, Agent 365 telemetry)
-- `*.sharepoint.com` (Graph file downloads redirect there)
+- `*.sharepoint.com` (Graph file downloads redirect there). Anyone can register a SharePoint
+  tenant, so this lets the server reach one that is not yours. Set
+  `ENTRABOT_SANDBOX_SHAREPOINT_HOSTS` to your tenant's own hosts, for example
+  `contoso.sharepoint.com,contoso-my.sharepoint.com`, to replace the wildcard.
 - the Azure Blob endpoint, when cloud memory is on
 - persona-sati's host, when `PERSONA_SATI_MCP_URL` is set
 - anything in `ENTRABOT_SANDBOX_EXTRA_HOSTS`
@@ -56,9 +77,17 @@ The proxy sees host names only; TLS stays end to end. DNS isn't reachable from i
 sandbox. Anything the server starts, such as a persona-sati token command, inherits the same
 limits.
 
-The key store is not narrowed to Entrabot's own key. On Linux the server can read and change
-every secret your keyring holds; on macOS it can read the login keychain's files and ask for
-any item, under macOS's own per-item rules.
+On Linux the key store is not narrowed to Entrabot's own key: the server can read and change
+every secret your keyring holds. On macOS an agent's server cannot reach the keychain at all.
+It can still ask the launcher for sign-in assertions for its own Blueprint for as long as it
+runs, which is no more than the agent can do anyway; it cannot take the key. With a
+delegated-only setup on macOS the keychain is reachable from inside, under macOS's own
+per-item rules, which let a program read the items it or the `security` tool created.
+
+On macOS the contained server also cannot reach any other system service (the clipboard, for
+one), cannot listen on a network port, and can signal only itself and what it started. A
+delegated sign-in from inside the sandbox therefore uses the device code, not the browser
+redirect.
 
 Containment does not limit what the agent can do through Microsoft Graph with its own
 permissions. The recipient policy, the sponsor gates and Entra handle that; see
@@ -95,8 +124,10 @@ Put them in `.env` or the MCP host's environment for the server.
 ## Refusals
 
 A host the proxy refuses is recorded, one JSON line each, in
-`~/.entrabot/logs/containment-refusals.jsonl`, and logged as
-`containment proxy refused <host>:<port>`. A refused file access surfaces as
+`~/.entrabot/runtime/containment-refusals.jsonl`, and logged as
+`containment proxy refused <host>:<port>`. Each host the server did reach is recorded once a
+run in `~/.entrabot/runtime/containment-connections.jsonl`. The contained server can read
+both files but not change them. A refused file access surfaces as
 `PermissionError: [Errno 1] Operation not permitted` in the tool's error or the server log.
 See [Containment troubleshooting](../troubleshooting/containment.md) for what to do about each.
 

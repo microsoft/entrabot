@@ -154,6 +154,22 @@ def _build_keystore_assertion(config: EntraBotConfig, token_endpoint: str) -> st
 def _build_blueprint_assertion(config: EntraBotConfig, token_endpoint: str) -> str:
     """Build the Hop-1 client assertion.
 
+    A contained server whose launcher holds the certificate key (macOS, Seatbelt) asks the
+    launcher for it and never reads the key store: see :mod:`entrabot.sandbox.signer`.
+    """
+    from entrabot.sandbox import signer
+
+    if signer.available():
+        try:
+            return signer.assertion()
+        except signer.SignerError as exc:
+            raise AgentIDNotAvailable(str(exc)) from exc
+    return _build_local_blueprint_assertion(config, token_endpoint)
+
+
+def _build_local_blueprint_assertion(config: EntraBotConfig, token_endpoint: str) -> str:
+    """Build the Hop-1 client assertion with the key in this computer's key store.
+
     With ``blueprint_cert_sha1`` configured (every setup the wizard has made) the certificate
     it names decides: on Windows the non-exportable CNG key behind it signs, and the
     credential store is never read; on macOS and Linux the key stored with it in the OS

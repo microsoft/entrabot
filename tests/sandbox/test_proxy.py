@@ -103,3 +103,15 @@ def test_the_unix_socket_is_private_to_this_user() -> None:
         assert (path.stat().st_mode & 0o077) == 0
     finally:
         proxy.stop()
+
+
+def test_an_allowed_connection_is_reported(echo_port: int) -> None:
+    seen: list[str] = []
+    proxy = AllowlistProxy(["127.0.0.1"], allowed_ports=[echo_port], on_allowed=seen.append)
+    port = proxy.start_tcp()
+    try:
+        reply = _ask(port, f"CONNECT 127.0.0.1:{echo_port} HTTP/1.1\r\nHost: x\r\n\r\n".encode())
+    finally:
+        proxy.stop()
+    assert reply.startswith(b"HTTP/1.1 200")
+    assert seen == [f"127.0.0.1:{echo_port}"]

@@ -115,9 +115,16 @@ def _holder_pid_path(lock_path: Path) -> Path:
 def _read_holder_pid(lock_path: Path) -> int | None:
     """Best-effort read of the holder PID sidecar; returns None on any failure."""
     holder_file = _holder_pid_path(lock_path)
+    # Never through a link: the file is in a folder the contained server writes, and
+    # status and diagnose read it outside the sandbox.
     try:
-        text = holder_file.read_text(encoding="ascii", errors="replace").strip()
-    except (FileNotFoundError, OSError):
+        fd = os.open(holder_file, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0))
+    except OSError:
+        return None
+    try:
+        with os.fdopen(fd, "rb") as handle:
+            text = handle.read(64).decode("ascii", errors="replace").strip()
+    except OSError:
         return None
     try:
         return int(text)

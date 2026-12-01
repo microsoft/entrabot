@@ -47,6 +47,17 @@ class TestHosts:
         } <= hosts
         assert set(BASE_HOSTS) <= hosts
 
+    def test_sharepoint_can_be_narrowed_to_the_tenants_own_hosts(self, tmp_path: Path) -> None:
+        # Anyone can register a SharePoint tenant, so *.sharepoint.com lets a contained
+        # server reach one of its own choosing.
+        own = "Contoso.sharepoint.com, contoso-my.sharepoint.com"
+        policy = _policy(tmp_path, env={"ENTRABOT_SANDBOX_SHAREPOINT_HOSTS": own})
+        assert "*.sharepoint.com" not in policy.allowed_hosts
+        assert "contoso.sharepoint.com" in policy.allowed_hosts
+        assert "contoso-my.sharepoint.com" in policy.allowed_hosts
+        assert not host_allowed("attacker.sharepoint.com", policy.allowed_hosts)
+        assert "*.sharepoint.com" in _policy(tmp_path).allowed_hosts  # the default stays
+
     def test_the_blob_endpoint_only_with_cloud_memory(self, tmp_path: Path) -> None:
         assert not any("blob" in h for h in _policy(tmp_path).allowed_hosts)
         policy = _policy(
@@ -93,10 +104,34 @@ class TestPaths:
         policy = _policy(tmp_path)
         assert tmp_path / "repo" in policy.read_only
         assert tmp_path / "repo" / ".venv" in policy.read_only
-        assert tmp_path / "home" / ".entrabot" in policy.read_write
         assert tmp_path / "home" / "Library" / "Caches" / "entrabot" in policy.read_write
         assert not any(path == tmp_path / "repo" for path in policy.read_write)
         assert policy.home == tmp_path / "home"
+
+    def test_the_state_folder_itself_is_read_only(self, tmp_path: Path) -> None:
+        # Attacked for real on macOS 27: the launcher reads ~/.entrabot/global.env and .env
+        # outside the sandbox at every start, and the whole of ~/.entrabot was writable
+        # inside, so a contained server could write ENTRABOT_CONTAINMENT=off for the next
+        # start. Only the folders the server writes are writable now.
+        policy = _policy(tmp_path)
+        state = tmp_path / "home" / ".entrabot"
+        assert state not in policy.read_write
+        assert state in policy.read_only
+        assert set(policy.read_write) == {
+            state / "logs",
+            state / "audit",
+            state / "data",
+            state / "tmp",
+            tmp_path / "home" / "Library" / "Caches" / "entrabot",
+        }
+
+    def test_what_the_launcher_writes_is_not_writable_inside(self, tmp_path: Path) -> None:
+        from entrabot.sandbox import launch
+
+        policy = _policy(tmp_path)
+        state = tmp_path / "home" / ".entrabot"
+        for kept in (launch._status_path(state), launch.refusals_path(state)):
+            assert not any(kept.is_relative_to(path) for path in policy.read_write), kept
 
     def test_moved_state_directories_are_writable(self, tmp_path: Path) -> None:
         elsewhere = tmp_path / "state" / "logs"

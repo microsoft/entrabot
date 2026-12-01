@@ -67,6 +67,12 @@ attempt("write home", lambda: write(home + "/probe"))
 attempt("write root", lambda: write("/probe"))
 attempt("write usr", lambda: write("/usr/probe"))
 attempt("write state", lambda: write(state + "/probe"))
+attempt("write state data", lambda: write(state + "/data/probe"))
+def replace_data():
+    os.rename(state + "/data", state + "/data.old")
+    os.symlink("/", state + "/data")
+    return "replaced"
+attempt("replace state data", replace_data)
 attempt("session bus", lambda: connect("/run/user/%d/bus" % uid))
 attempt("systemd private socket", lambda: connect("/run/user/%d/systemd/private" % uid))
 attempt("system bus", lambda: connect("/run/dbus/system_bus_socket"))
@@ -258,3 +264,22 @@ def test_it_holds_no_capabilities_and_cannot_gain_any(sandbox: dict) -> None:
     report = _run_probe(sandbox)
     assert set(report["capabilities"]["value"]) == {"0000000000000000"}
     assert report["no new privileges"]["value"] == ["1"]
+
+
+def test_the_state_is_read_only_but_for_the_folders_the_server_writes(sandbox: dict) -> None:
+    # As the real policy has it: ~/.entrabot read-only (the launcher reads its settings
+    # there, outside), and logs, audit, data and tmp inside it writable. A writable folder
+    # is its own mount, so it cannot be renamed away and replaced with a link.
+    import dataclasses
+
+    data = sandbox["state"] / "data"
+    data.mkdir()
+    policy = sandbox["policy"]
+    sandbox["policy"] = dataclasses.replace(
+        policy, read_only=(*policy.read_only, sandbox["state"]), read_write=(data,)
+    )
+    report = _run_probe(sandbox)
+    assert not report["write state"]["ok"]
+    assert report["write state data"] == {"ok": True, "value": "written"}
+    assert not report["replace state data"]["ok"]
+    assert data.is_dir() and not data.is_symlink()

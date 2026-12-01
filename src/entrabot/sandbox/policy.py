@@ -34,6 +34,10 @@ BASE_HOSTS: tuple[str, ...] = (
 )
 EXTRA_HOSTS_ENV = "ENTRABOT_SANDBOX_EXTRA_HOSTS"
 EXTRA_READ_ENV = "ENTRABOT_SANDBOX_EXTRA_READ"
+# The tenant's own SharePoint hosts, in place of *.sharepoint.com: anyone can register a
+# SharePoint tenant, so the wildcard lets a contained server reach one of its own choosing.
+SHAREPOINT_HOSTS_ENV = "ENTRABOT_SANDBOX_SHAREPOINT_HOSTS"
+SHAREPOINT_WILDCARD = "*.sharepoint.com"
 
 
 @dataclass(frozen=True)
@@ -85,16 +89,29 @@ def build_policy(
     env: Mapping[str, str],
 ) -> ContainmentPolicy:
     state_root = home / ".entrabot"
-    read_write = [state_root, cache_dir]
-    for directory in (config.log_dir, config.audit_dir, config.data_dir):
-        if not Path(directory).is_relative_to(state_root):
-            read_write.append(Path(directory))
-    read_only = [project_root, venv]
+    # Not the state folder itself: the launcher reads its settings there (global.env, .env)
+    # outside the sandbox at every start, and keeps its own records in runtime/. A server
+    # that could write them could turn containment off for the next start.
+    read_write = [
+        Path(config.log_dir),
+        Path(config.audit_dir),
+        Path(config.data_dir),
+        state_root / "tmp",
+        cache_dir,
+    ]
+    read_only = [project_root, venv, state_root]
     for item in env.get(EXTRA_READ_ENV, "").split(os.pathsep):
         if item.strip():
             read_only.append(Path(item.strip()))
 
     hosts = list(BASE_HOSTS)
+    own_sharepoint = [
+        item.strip().lower()
+        for item in env.get(SHAREPOINT_HOSTS_ENV, "").split(",")
+        if item.strip()
+    ]
+    if own_sharepoint:
+        hosts = [host for host in hosts if host != SHAREPOINT_WILDCARD] + own_sharepoint
     if config.blob_endpoint and config.blob_container:
         blob = _host_of(config.blob_endpoint)
         if blob:

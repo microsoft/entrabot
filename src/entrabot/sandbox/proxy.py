@@ -32,12 +32,14 @@ class AllowlistProxy:
         *,
         allowed_ports: Sequence[int] = (443,),
         on_refusal: Callable[[str], None] | None = None,
+        on_allowed: Callable[[str], None] | None = None,
         connect: Callable[..., socket.socket] = socket.create_connection,
     ) -> None:
         self.allowed_hosts = tuple(allowed_hosts)
         self.allowed_ports = tuple(allowed_ports)
         self.refused: list[str] = []
         self._on_refusal = on_refusal
+        self._on_allowed = on_allowed
         self._connect = connect
         self._listener: socket.socket | None = None
         self._thread: threading.Thread | None = None
@@ -135,6 +137,9 @@ class AllowlistProxy:
                 client.sendall(b"HTTP/1.1 502 Bad Gateway\r\nContent-Length: 0\r\n\r\n")
                 client.close()
             return
+        if self._on_allowed:
+            with contextlib.suppress(Exception):
+                self._on_allowed(f"{host}:{port}")
         leftover = head.split(b"\r\n\r\n", 1)[1]
         client.settimeout(None)
         upstream.settimeout(None)

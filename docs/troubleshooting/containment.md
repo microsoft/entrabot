@@ -14,7 +14,7 @@ Symptoms: a tool returns `ConnectError` with `nodename nor servname provided, or
 Inside the sandbox there is no DNS and the only way out is the launcher's proxy.
 
 - `ProxyError: 403` means the proxy refused the host. Check
-  `~/.entrabot/logs/containment-refusals.jsonl` for the host name. If it is one the agent
+  `~/.entrabot/runtime/containment-refusals.jsonl` for the host name. If it is one the agent
   legitimately needs, add it to `ENTRABOT_SANDBOX_EXTRA_HOSTS` (comma-separated;
   `*.example.com` covers subdomains) and restart the MCP host.
 - A DNS error means the code made the request without the proxy. Every Graph call in Entrabot
@@ -25,9 +25,11 @@ Inside the sandbox there is no DNS and the only way out is the launcher's proxy.
 
 ## The agent can't sign in when contained, but can when it isn't
 
-On macOS the certificate key is read from the login keychain inside the server's process, so
-the sandbox must allow `~/Library/Keychains`. It does by default. If the keychain lives
-somewhere else, add that folder with `ENTRABOT_SANDBOX_EXTRA_READ`. Run
+On macOS the launcher, outside the sandbox, reads an agent's certificate key from the login
+keychain and signs for the contained server; the server never reads the keychain. If sign-in
+stops with a message about the certificate or its key, the launcher could not read it: the
+same message appears with `ENTRABOT_CONTAINMENT=off`, and `./scripts/setup.sh --diagnose`
+says what is wrong with the certificate. Run
 `python -m entrabot.sandbox.selftest`: its `whoami` result shows whether sign-in works in
 exactly the server's sandbox.
 

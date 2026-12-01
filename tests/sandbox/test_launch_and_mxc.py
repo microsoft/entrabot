@@ -379,3 +379,116 @@ class TestReporting:
         launch.write_status(tmp_path, {"backend": "seatbelt", "pid": os.getpid()})
         check = check_containment(tmp_path)
         assert check.name == CONTAINMENT_CHECK_NAME and check.status == "pass"
+
+
+class TestWhoHoldsTheKey:
+    def _config(self, **values: object):
+        from entrabot.config import EntraBotConfig
+
+        return EntraBotConfig(**values)  # type: ignore[arg-type]
+
+    def test_the_launcher_holds_an_agents_key_under_seatbelt(self) -> None:
+        config = self._config(tenant_id="t", blueprint_app_id="b")
+        assert launch.launcher_holds_key("seatbelt", config) is True
+
+    def test_not_for_a_delegated_only_setup_or_another_backend(self) -> None:
+        agent = self._config(tenant_id="t", blueprint_app_id="b")
+        assert launch.launcher_holds_key("seatbelt", self._config(client_id="c")) is False
+        assert launch.launcher_holds_key("bwrap", agent) is False
+        assert launch.launcher_holds_key("mxc", agent) is False
+        skipped = self._config(tenant_id="t", blueprint_app_id="b", skip_provisioning=True)
+        assert launch.launcher_holds_key("seatbelt", skipped) is False
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="Windows is not contained")
+class TestTheLauncherTrustsNothingTheSandboxCanWrite:
+    def test_a_writable_folder_that_is_a_link_stops_the_start(self, tmp_path: Path) -> None:
+        real = tmp_path / "state" / "logs"
+        real.mkdir(parents=True)
+        launch.refuse_linked_folders([real])  # a real folder is fine
+        elsewhere = tmp_path / "elsewhere"
+        elsewhere.mkdir()
+        link = tmp_path / "state" / "data"
+        link.symlink_to(elsewhere)
+        with pytest.raises(SystemExit, match="link"):
+            launch.refuse_linked_folders([real, link])
+
+    def test_a_writable_path_that_is_a_file_stops_the_start(self, tmp_path: Path) -> None:
+        path = tmp_path / "logs"
+        path.write_text("not a folder")
+        with pytest.raises(SystemExit):
+            launch.refuse_linked_folders([path])
+
+    def test_refusals_are_recorded_where_only_the_launcher_writes(self, tmp_path: Path) -> None:
+        path = launch.refusals_path(tmp_path)
+        assert path == tmp_path / "runtime" / "containment-refusals.jsonl"
+        launch.record_refusal(path, "example.com:443")
+        launch.record_refusal(path, "example.org:443")
+        lines = [json.loads(line) for line in path.read_text().splitlines()]
+        assert [line["refused"] for line in lines] == ["example.com:443", "example.org:443"]
+
+    def test_a_refusal_is_never_written_through_a_link(self, tmp_path: Path) -> None:
+        target = tmp_path / "victim.txt"
+        target.write_text("mine\n")
+        path = launch.refusals_path(tmp_path)
+        path.parent.mkdir(parents=True)
+        path.symlink_to(target)
+        launch.record_refusal(path, "example.com:443")  # dropped, not followed
+        assert target.read_text() == "mine\n"
+
+
+class TestTheLaunchersOwnEnvironment:
+    """On macOS another process's start-up environment can be read from inside the sandbox,
+    so the launcher starts itself again with only what the server would get anyway."""
+
+    ENV = {"PATH": "/usr/bin", "HOME": "/Users/x", "ENTRABOT_TENANT_ID": "t", "GH_TOKEN": "secret"}
+
+    def test_on_macos_the_launcher_restarts_with_the_named_part_only(self) -> None:
+        cleaned = launch.clean_launcher_env(self.ENV, platform="darwin", backend="seatbelt")
+        assert cleaned is not None
+        assert "GH_TOKEN" not in cleaned
+        assert cleaned["ENTRABOT_TENANT_ID"] == "t" and cleaned["PATH"] == "/usr/bin"
+        assert cleaned[launch.CLEAN_ENV] == "1"
+
+    def test_it_does_not_restart_twice(self) -> None:
+        env = {**self.ENV, launch.CLEAN_ENV: "1"}
+        assert launch.clean_launcher_env(env, platform="darwin", backend="seatbelt") is None
+
+    def test_not_on_linux_and_not_when_uncontained(self) -> None:
+        # Linux: the launcher needs the session bus from its environment, and the server
+        # cannot see other processes there. Uncontained: the server is this process.
+        assert launch.clean_launcher_env(self.ENV, platform="linux", backend="bwrap") is None
+        assert launch.clean_launcher_env(self.ENV, platform="darwin", backend=None) is None
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="Windows is not contained")
+class TestRecordsOnlyTheLauncherWrites:
+    def test_each_host_reached_is_recorded_once_a_run(self, tmp_path: Path) -> None:
+        path = launch.connections_path(tmp_path)
+        assert path == tmp_path / "runtime" / "containment-connections.jsonl"
+        record = launch.connection_recorder(path)
+        for host in ("graph.microsoft.com:443", "graph.microsoft.com:443", "x.sharepoint.com:443"):
+            record(host)
+        lines = [json.loads(line) for line in path.read_text().splitlines()]
+        assert [line["allowed"] for line in lines] == [
+            "graph.microsoft.com:443",
+            "x.sharepoint.com:443",
+        ]
+
+    def test_the_lock_holders_number_is_not_read_through_a_link(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        # The file is in a folder the contained server writes, and status reads it outside.
+        from entrabot import singleton
+
+        lock = tmp_path / ".singleton.lock"
+        holder = singleton._holder_pid_path(lock)
+        holder.write_text(str(os.getpid()))
+        assert singleton._read_holder_pid(lock) == os.getpid()
+        holder.unlink()
+        elsewhere = tmp_path / "someone-elses-file"
+        elsewhere.write_text(str(os.getpid()))
+        holder.symlink_to(elsewhere)
+        assert singleton._read_holder_pid(lock) is None
+        monkeypatch.setattr(singleton, "default_lock_path", lambda: lock)
+        assert launch._lock_holder() is None
