@@ -5,9 +5,9 @@ real agent, on the system named. "Unit-tested" means covered by the test suite
 (`pytest -v && ruff check .`, which every commit must pass) with Graph, Entra and the operating
 system faked. Nothing here names a tenant, account or machine.
 
-Last updated: 2026-12-01, for 0.3.1 and the 0.4.0 release candidate (process containment; not yet a release).
+Last updated: 2026-12-01, for 0.3.1 and the pre-release `v0.4.0-rc.1` (process containment).
 
-## Process containment (unreleased, planned for 0.4.0)
+## Process containment (pre-release `v0.4.0-rc.1`, planned for 0.4.0)
 
 Run for real on macOS only, in run 2 below, where the server ran contained for the whole run. That run
 was made on the containment branch before it was brought up to date with 0.3.1 (the Agent 365
@@ -690,7 +690,7 @@ It also showed that two computers running one agent with local memory both push 
 | Agent 365 registry through setup (0.3.0): the setup app's permission, the registration, its `--diagnose` line, teardown's delete | Unit-tested | Run for real (2026-11-15, Ubuntu 24.04): the permission and its consent check, the registration, `--diagnose`, the admin center listing, the script's delete, teardown's delete. Not run: a second computer joining a registered agent | Run for real (2026-11-15, Windows 11 Pro 25H2, built-in Administrator): the permission, the registration, `-Diagnose`, the admin center listing, telemetry, teardown's delete. Run for real: the takeover run's grant, on a first run. Not run: a standard user |
 | `status.sh` and `setup_delegated.sh` read `.env` as data | Run for real (the old scripts fail the tests, the new ones pass) | Unit-tested | n/a |
 | The full test suite | Every commit | Not run | CI (`test-windows`) on each pull request |
-| Process containment | Unreleased (planned for 0.4.0): run for real with an agent before the latest profile rules; then attacked and broken, changed, and run with a test certificate but no agent (above) | Unreleased: escaped, rebuilt, then run for real with an agent and attacked, then with Teams, mail and Files traffic (above); the attack tests run in CI (`test-linux-sandbox`) | Not contained |
+| Process containment | Pre-release `v0.4.0-rc.1` (planned for 0.4.0): attacked and broken in three of five rounds, changed each time, and run for real with an agent in a throwaway Mac: sign-in, Teams, mail, files and the polls. Not run: an inbound push since the launcher began to hold the key (above) | Pre-release `v0.4.0-rc.1`: escaped, rebuilt, then run for real with an agent and attacked, then with Teams, mail and Files traffic, then attacked again on arm64 without an agent (above); the attack tests run in CI (`test-linux-sandbox`) | Not contained |
 
 ## Never run
 

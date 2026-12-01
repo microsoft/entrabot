@@ -9,8 +9,8 @@ for real, before any release had it**; the one here was rebuilt after that and a
 listed files from inside the sandbox, and inbound Teams messages and mail from its sponsor
 were pushed to the host. The Microsoft
 eXecution Container backend
-has never been run anywhere, and **Windows is not contained**. Planned for 0.4.0; a
-pre-release (`v0.4.0-rc.N`) is the way to try it; see `RELEASING.md`.
+has never been run anywhere, and **Windows is not contained**. Planned for 0.4.0; the
+pre-release `v0.4.0-rc.1` (2026-12-01) is the way to try it; see `RELEASING.md`.
 
 ### Added
 
