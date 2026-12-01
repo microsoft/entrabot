@@ -267,3 +267,11 @@ def run_or_exit_if_held(path: Path | None = None) -> SingletonLock:
         )
         sys.stderr.flush()
         sys.exit(2)
+    except OSError as exc:
+        where = path if path is not None else default_lock_path()
+        sys.stderr.write(
+            f"[entrabot] could not take the lock at {where} ({exc.strerror or exc}); "
+            "refusing to start. Look at what is there, remove it, and start again.\n"
+        )
+        sys.stderr.flush()
+        sys.exit(2)

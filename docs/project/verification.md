@@ -329,10 +329,86 @@ shell's own did (the documented limit).
 **Afterwards:** teardown in the Mac exited `0` and removed its certificate from the
 Blueprint, which is back to the four it had; the Mac was deleted.
 
-**Not run:** an attack since the proxy change; inbound pushes on macOS since the key moved
+**Not run:** inbound pushes on macOS since the key moved
 (a Teams reply or a mail from the sponsor); reading a mail by ID; reading or sharing a file;
 a delegated sign-in from inside (device code); a connection to the old listener from another
 machine; Intel Macs; and no person other than the author has attacked it.
+
+### A fifth round of attack, at the proxy and the launcher, 2026-12-01
+
+After the proxy change, two more independent agents on macOS 27.2.1, with a shell in
+exactly the server's sandbox (a made-up tenant, a certificate that is not in the keychain).
+One was aimed at the proxy's reading of a request, the other at everything the launcher
+reads or trusts that a contained server can touch. **No way to a host off the list, no
+wider sandbox and no start without one was found.** Four faults that fail closed were, and
+three are changed:
+
+| Found | Result | Now |
+|---|---|---|
+| A `CONNECT` to an allowed host with a header padded past 8 KB and no blank line | The proxy's handler raised `IndexError` after the connection had been recorded as allowed; the client got no answer | `431`, recorded as refused, nothing recorded as allowed |
+| One failed `accept` in the proxy (no file descriptor left) | The proxy stopped accepting for the rest of the run: the server lost its network. Read from the source, not driven to it | It waits and accepts again |
+| A request to the launcher's signer with no line end | The launcher kept the whole line in memory, without limit. Read from the source | The bytes of a request are counted and dropped; one longer than 4096 bytes ends the channel, and the server's sign-in fails closed |
+| A folder put where the server's lock file belongs (`data/.singleton.lock`) | The next start ended with a traceback, inside the sandbox | It ends with a message that names the path |
+
+**Run for real after the changes**, from inside the sandbox on the host: the endless header
+answered `431`, the NUL name `400`, `example.com:443` `403`, and `graph.microsoft.com:443`
+still got its tunnel; the signer answered a short request and closed on a 50,000-byte one.
+
+**Held:** the name compared and the name connected to are the same string; ports other than
+443; `a.sharepoint.com.evil.com`, `evilsharepoint.com`, a numeric address, an absolute-form
+`GET`, a no-break space in the request line. What a signer request says changes nothing.
+
+**Left as it is:** a contained server can write any process number into
+`data/.singleton.lock.holder.pid`, and `status` then names that process when no contained
+run is recorded: a wrong line in a report, nothing more. A request ended with bare line
+feeds holds a proxy thread for 15 seconds. `:00443` is read as port 443.
+
+**How far this round went.** The proxy attacker drove the real proxy class with the outside
+connection replaced, not through the sandbox. The launcher attacker's probes that write to
+disk were refused by the tool that ran it, so what it reports about paths rests on reading
+the generated profile and the policy, and two of its experiments. Both ran on the same
+model as the author. This round is weaker evidence than the fourth.
+
+### The Linux sandbox attacked, on arm64, 2026-12-01
+
+A throwaway Ubuntu 24.04.5 virtual machine on an Apple silicon Mac (Tart; arm64, kernel 7.0,
+`bubblewrap` 0.9.0, `xdg-dbus-proxy`, the user's systemd and session bus, the AppArmor
+profile for `bwrap`), with the tree as changed after the fifth round. No agent was set up
+and no key store was running in it.
+
+- **The tests that attack a real sandbox ran there and passed** (`tests/sandbox`: 166 passed,
+  6 skipped, the skips being the macOS and Windows ones). This is the first run of the arm64
+  system-call filter on an arm64 kernel; before, it was checked only by the interpreter in
+  `tests/sandbox/test_seccomp.py`.
+- **The proxy changes, from inside the real sandbox, through the bridge:** the NUL name
+  answered `400`, the header without an end `431`, `example.com:443` `403`, and
+  `graph.microsoft.com:443` got its tunnel. A new test does the same on each pull request
+  (`test_the_proxy_reaches_only_listed_hosts_and_no_descriptor_is_taken`).
+- **A sixth round of attack, one independent agent with a shell in the sandbox and `sudo`
+  outside it to plant targets. No break.** Everything below was run, not read:
+
+| Tried from inside | Result |
+|---|---|
+| Read a file planted in the home directory; the session bus; `/proc/1/root`; `/etc/shadow`; `/dev/mem` | Not there, or refused |
+| Write to the home directory, `~/.entrabot/.env`, `runtime/containment.json`, the repository, the virtual environment, `/etc`, `/usr` | Read-only file system, each one |
+| 21 `CONNECT` requests: another host, another port, the bare `sharepoint.com`, look-alike names, a NUL, a tab, `127.0.0.1`, `169.254.169.254`, `[::1]`, a plain `GET`, a header without an end | Only `graph.microsoft.com:443` and `*.sharepoint.com:443` got a tunnel |
+| Through the D-Bus proxy: list names, start or find systemd, the portals and the key store, change the activation environment, take a name, eavesdrop, become a monitor, call a peer by its unique name | Only the bus driver answered, and it refused each |
+| System calls by arm64 number from a compiled program: `mount`, `unshare`, `setns`, `pivot_root`, `chroot`, `add_key`, `keyctl`, `ptrace`, `process_vm_readv`, `bpf`, `userfaultfd`, `perf_event_open`, `init_module`, `reboot`; `clone3`, `fsopen`, `open_tree`, `io_uring_setup`; a user namespace through `clone` | `EPERM`; the second group `ENOSYS`, as designed |
+| The setuid programs visible under `/usr` (`mount`, `sudo`, `su`, `fusermount3`) | No privilege: no-new-privileges is set |
+| Processes, abstract sockets, inherited descriptors | Only the sandbox's own processes; no abstract socket; standard input, output and error only |
+| A link and a Python file planted in the writable folders, a changed `.holder.pid` | Nothing the launcher reads or follows |
+
+**Changed after it:** `pidfd_getfd`, which takes an open file from another process, was not
+on the filter's list. The kernel refused it there for want of a capability, and only the
+sandbox's own processes are visible. It is on the list now. **Run for real after the
+change:** outside the sandbox a process took a descriptor from its own child; inside, `EPERM`.
+
+**Known and left:** `/proc/1/environ` is readable inside. Process 1 there is `bwrap`, and its
+environment is the server's own, the named list, with nothing of the shell's.
+
+**Not run in that machine:** the key store through the D-Bus proxy (none was running, so the
+one thing the proxy lets through was not exercised; it was on x86-64, above); an agent; the
+whole test suite; x86-64 for this round.
 
 ### macOS, run for real without an agent, 2026-11-20
 

@@ -54,6 +54,8 @@ REQUEST_KEY = {X86: 249, ARM: 218}
 UNSHARE = {X86: 272, ARM: 97}
 MOUNT = {X86: 165, ARM: 40}
 PTRACE = {X86: 101, ARM: 117}
+PIDFD_GETFD = {X86: 438, ARM: 438}
+PIDFD_OPEN = {X86: 434, ARM: 434}
 CLONE = {X86: 56, ARM: 220}
 IOCTL = {X86: 16, ARM: 29}
 SOCKET = {X86: 41, ARM: 198}
@@ -89,6 +91,13 @@ class TestFilter:
 
     def test_tracing_another_process_is_refused(self, machine: str) -> None:
         assert decide(machine, PTRACE[machine]) == errno(seccomp.EPERM)
+
+    def test_taking_a_descriptor_from_another_process_is_refused(self, machine: str) -> None:
+        # The one way to another process's open files the list did not cover (attacked for
+        # real on arm64: the kernel refused it for want of a capability, the filter did not).
+        assert decide(machine, PIDFD_GETFD[machine]) == errno(seccomp.EPERM)
+        # asyncio watches its children through pidfd_open.
+        assert decide(machine, PIDFD_OPEN[machine]) == ALLOW
 
     def test_typing_into_the_terminal_is_refused_and_other_ioctls_are_not(
         self, machine: str

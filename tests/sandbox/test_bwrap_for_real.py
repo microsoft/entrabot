@@ -26,6 +26,7 @@ import pytest
 
 from entrabot.sandbox import bwrap, launch, seccomp
 from entrabot.sandbox.policy import ContainmentPolicy
+from entrabot.sandbox.proxy import AllowlistProxy
 
 BWRAP = shutil.which("bwrap") if sys.platform.startswith("linux") else None
 pytestmark = pytest.mark.skipif(
@@ -157,7 +158,7 @@ def sandbox() -> Iterator[dict]:
         shutil.rmtree(root, ignore_errors=True)
 
 
-def _run_probe(sandbox: dict) -> dict:
+def _run_probe(sandbox: dict, probe: str = PROBE, proxy_socket: Path | None = None) -> dict:
     interpreter_home = Path(os.path.realpath(sys.base_prefix))
     outside_system = not any(interpreter_home.is_relative_to(p) for p in bwrap.SYSTEM_PATHS)
     filter_program = seccomp.program(platform.machine())
@@ -168,13 +169,13 @@ def _run_probe(sandbox: dict) -> dict:
     command = bwrap.command(
         sandbox["policy"],
         bwrap=str(BWRAP),
-        proxy_socket=sandbox["proxy_socket"],
+        proxy_socket=proxy_socket or sandbox["proxy_socket"],
         proxy_port=3128,
         inner_argv=[
             sys.executable,
             "-I",
             "-c",
-            PROBE,
+            probe,
             str(sandbox["home"]),
             str(sandbox["repo"]),
             str(sandbox["state"]),
@@ -283,3 +284,51 @@ def test_the_state_is_read_only_but_for_the_folders_the_server_writes(sandbox: d
     assert report["write state data"] == {"ok": True, "value": "written"}
     assert not report["replace state data"]["ok"]
     assert data.is_dir() and not data.is_symlink()
+
+
+PROXY_PROBE = r"""
+import ctypes, errno, json, os, socket, subprocess
+out = {}
+def ask(request):
+    with socket.create_connection(("127.0.0.1", 3128), timeout=20) as sock:
+        sock.sendall(request)
+        return sock.recv(64).split(b"\r\n")[0].decode("latin-1")
+out["nul"] = ask(b"CONNECT example.com\x00.sharepoint.com:443 HTTP/1.1\r\n\r\n")
+out["endless"] = ask(b"CONNECT graph.microsoft.com:443 HTTP/1.1\r\nX: " + b"A" * 9000)
+out["forbidden"] = ask(b"CONNECT example.com:443 HTTP/1.1\r\n\r\n")
+out["port"] = ask(b"CONNECT graph.microsoft.com:80 HTTP/1.1\r\n\r\n")
+out["allowed"] = ask(b"CONNECT graph.microsoft.com:443 HTTP/1.1\r\n\r\n")
+child = subprocess.Popen(["sleep", "5"])
+libc = ctypes.CDLL(None, use_errno=True)
+taken = libc.syscall(438, os.pidfd_open(child.pid), 0, 0)  # pidfd_getfd, both machines
+out["pidfd_getfd"] = "taken" if taken >= 0 else errno.errorcode[ctypes.get_errno()]
+child.kill()
+print(json.dumps(out))
+"""
+
+
+def test_the_proxy_reaches_only_listed_hosts_and_no_descriptor_is_taken(sandbox: dict) -> None:
+    # Through the bridge and the launcher's real proxy, as the server's traffic goes. Attacked
+    # for real: a NUL byte in the name once reached example.com; a header without an end
+    # once took the handler down.
+    reached: list[tuple] = []
+
+    def connect(address: tuple, timeout: float = 0) -> socket.socket:
+        reached.append(address)
+        raise OSError("nothing is reached in this test")
+
+    proxy = AllowlistProxy(["graph.microsoft.com", "*.sharepoint.com"], connect=connect)
+    path = sandbox["proxy_socket"].with_name("real-proxy.sock")
+    proxy.start_unix(path)
+    try:
+        report = _run_probe(sandbox, PROXY_PROBE, proxy_socket=path)
+    finally:
+        proxy.stop()
+    assert report["nul"].startswith("HTTP/1.1 400")
+    assert report["endless"].startswith("HTTP/1.1 431")
+    assert report["forbidden"].startswith("HTTP/1.1 403")
+    assert report["port"].startswith("HTTP/1.1 403")
+    assert report["allowed"].startswith("HTTP/1.1 502")  # let through; the stub refuses
+    assert reached == [("graph.microsoft.com", 443)]
+    # The one way to another process's open files the filter did not cover.
+    assert report["pidfd_getfd"] == "EPERM"

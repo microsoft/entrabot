@@ -97,3 +97,39 @@ class TestSigner:
         monkeypatch.setenv(signer.FD_ENV, "not-a-number")
         with pytest.raises(signer.SignerError):
             signer.assertion()
+
+    def test_a_request_without_an_end_is_not_kept_and_ends_the_channel(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        # Attacked for real: the launcher read a line of any length into memory, so a
+        # contained server could make it grow without limit. Fail closed instead.
+        service = _serve(monkeypatch, lambda: "launcher.jwt")
+        try:
+            raw = socket.socket(fileno=os.dup(int(os.environ[signer.FD_ENV])))
+            raw.settimeout(5)
+            answer = b""
+            try:
+                raw.sendall(b"A" * (signer.MAX_REQUEST * 4) + b"\n")
+                answer = raw.recv(4096)
+            except OSError:
+                pass
+            raw.close()
+            assert answer == b""
+            with pytest.raises(signer.SignerError):
+                signer.assertion()
+        finally:
+            service.stop()
+
+    def test_many_short_requests_are_each_answered(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        service = _serve(monkeypatch, lambda: "launcher.jwt")
+        try:
+            raw = socket.socket(fileno=os.dup(int(os.environ[signer.FD_ENV])))
+            raw.settimeout(5)
+            raw.sendall(b"{}\n{}\n{}\n")
+            answer = b""
+            while answer.count(b"\n") < 3:
+                answer += raw.recv(4096)
+            raw.close()
+            assert answer.count(b"launcher.jwt") == 3
+        finally:
+            service.stop()

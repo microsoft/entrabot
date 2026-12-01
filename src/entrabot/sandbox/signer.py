@@ -25,6 +25,7 @@ from collections.abc import Callable
 FD_ENV = "ENTRABOT_SIGNER_FD"
 _TIMEOUT_SECONDS = 60.0
 _MAX_REPLY = 65536
+MAX_REQUEST = 4096  # a request says nothing the launcher uses
 
 
 class SignerError(Exception):
@@ -75,9 +76,20 @@ class Signer:
         if ours is None:
             return
         try:
-            with ours.makefile("rb") as requests:
-                # Whatever the line says, the answer is the launcher's own assertion.
-                for _line in requests:
+            # Whatever a request says, the answer is the launcher's own assertion, so its
+            # bytes are counted and dropped, never kept: one answer for each line end. A
+            # request longer than MAX_REQUEST ends the channel, and the server fails closed.
+            pending = 0
+            while True:
+                chunk = ours.recv(4096)
+                if not chunk:
+                    return
+                lines = chunk.count(b"\n")
+                pending = len(chunk) - chunk.rindex(b"\n") - 1 if lines else pending + len(chunk)
+                if pending > MAX_REQUEST:
+                    ours.close()
+                    return
+                for _ in range(lines):
                     ours.sendall(json.dumps(self._answer()).encode() + b"\n")
         except (OSError, ValueError):
             return  # the server is gone, or stop() closed the socket

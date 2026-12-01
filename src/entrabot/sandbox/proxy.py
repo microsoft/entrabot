@@ -25,6 +25,7 @@ log = logging.getLogger(__name__)
 _MAX_HEADER = 8192
 _TARGET = re.compile(r"([A-Za-z0-9.-]+):([0-9]{1,5})\Z")
 _CONNECT_TIMEOUT = 15.0
+_ACCEPT_RETRY = 0.2
 
 
 class AllowlistProxy:
@@ -87,7 +88,11 @@ class AllowlistProxy:
             try:
                 client, _ = self._listener.accept()
             except OSError:
-                return
+                # Closing, or no file descriptor left just now. The second must not end the
+                # server's only way out for the rest of the run: wait and accept again.
+                if self._closing.wait(_ACCEPT_RETRY):
+                    return
+                continue
             threading.Thread(target=self._handle, args=(client,), daemon=True).start()
 
     # ── one connection ───────────────────────────────────────────────────────
@@ -114,6 +119,10 @@ class AllowlistProxy:
                 head += chunk
         except OSError:
             client.close()
+            return
+        head, ended, leftover = head.partition(b"\r\n\r\n")
+        if not ended:
+            self._refuse(client, "431 Request Header Fields Too Large", "header without an end")
             return
         line = head.split(b"\r\n", 1)[0].decode("latin-1")
         parts = line.split()
@@ -144,7 +153,6 @@ class AllowlistProxy:
         if self._on_allowed:
             with contextlib.suppress(Exception):
                 self._on_allowed(f"{host}:{port}")
-        leftover = head.split(b"\r\n\r\n", 1)[1]
         client.settimeout(None)
         upstream.settimeout(None)
         client.sendall(b"HTTP/1.1 200 Connection Established\r\n\r\n")

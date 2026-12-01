@@ -152,3 +152,58 @@ def test_a_target_that_is_not_a_plain_host_and_port_is_refused(target: str) -> N
     assert reply.startswith((b"HTTP/1.1 400", b"HTTP/1.1 403", b"HTTP/1.1 405")), reply
     assert reached == []
     assert proxy.refused
+
+
+def test_a_header_that_never_ends_is_refused_and_not_reported_as_allowed(echo_port: int) -> None:
+    # Attacked for real: a valid first line and a header padded past the limit with no
+    # blank line raised IndexError in the handler, after the connection was recorded.
+    seen: list[str] = []
+    proxy = AllowlistProxy(["127.0.0.1"], allowed_ports=[echo_port], on_allowed=seen.append)
+    port = proxy.start_tcp()
+    try:
+        request = f"CONNECT 127.0.0.1:{echo_port} HTTP/1.1\r\nX: ".encode() + b"A" * 9000
+        reply = _ask(port, request)
+    finally:
+        proxy.stop()
+    assert reply.startswith(b"HTTP/1.1 431")
+    assert seen == []
+    assert len(proxy.refused) == 1
+
+
+class _FailsOnce:
+    """A listening socket whose first accept fails as it does with no file descriptor left."""
+
+    def __init__(self, real: socket.socket) -> None:
+        self.real = real
+        self.failed = False
+
+    def listen(self, backlog: int) -> None:
+        self.real.listen(backlog)
+
+    def accept(self) -> tuple[socket.socket, object]:
+        if not self.failed:
+            self.failed = True
+            raise OSError(24, "Too many open files")
+        return self.real.accept()
+
+    def close(self) -> None:
+        self.real.close()
+
+
+def test_the_proxy_goes_on_accepting_after_a_failed_accept(echo_port: int) -> None:
+    # A contained server that used up the launcher's file descriptors must not end the
+    # proxy for the rest of the run.
+    proxy = AllowlistProxy(["127.0.0.1"], allowed_ports=[echo_port])
+    listener = socket.socket()
+    listener.bind(("127.0.0.1", 0))
+    wrapped = _FailsOnce(listener)
+    proxy._serve(wrapped)  # type: ignore[arg-type]
+    try:
+        reply = _ask(
+            listener.getsockname()[1],
+            f"CONNECT 127.0.0.1:{echo_port} HTTP/1.1\r\n\r\n".encode(),
+        )
+    finally:
+        proxy.stop()
+    assert wrapped.failed
+    assert reply.startswith(b"HTTP/1.1 200")
