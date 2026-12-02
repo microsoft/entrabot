@@ -115,9 +115,16 @@ def _holder_pid_path(lock_path: Path) -> Path:
 def _read_holder_pid(lock_path: Path) -> int | None:
     """Best-effort read of the holder PID sidecar; returns None on any failure."""
     holder_file = _holder_pid_path(lock_path)
+    # Never through a link: the file is in a folder the contained server writes, and
+    # status and diagnose read it outside the sandbox.
     try:
-        text = holder_file.read_text(encoding="ascii", errors="replace").strip()
-    except (FileNotFoundError, OSError):
+        fd = os.open(holder_file, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0))
+    except OSError:
+        return None
+    try:
+        with os.fdopen(fd, "rb") as handle:
+            text = handle.read(64).decode("ascii", errors="replace").strip()
+    except OSError:
         return None
     try:
         return int(text)
@@ -257,6 +264,14 @@ def run_or_exit_if_held(path: Path | None = None) -> SingletonLock:
             f"[entrabot] another instance is already running (PID {pid_str}); "
             "refusing to start. Stop that process and restart the host to take "
             "over.\n"
+        )
+        sys.stderr.flush()
+        sys.exit(2)
+    except OSError as exc:
+        where = path if path is not None else default_lock_path()
+        sys.stderr.write(
+            f"[entrabot] could not take the lock at {where} ({exc.strerror or exc}); "
+            "refusing to start. Look at what is there, remove it, and start again.\n"
         )
         sys.stderr.flush()
         sys.exit(2)
