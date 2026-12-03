@@ -38,6 +38,7 @@ follow it.
 | `share_file` two-gate | Server-side | `share_file` invocation | Requester must be sponsor AND member of cited chat (Learning #59) | `src/entrabot/tools/files.py:share_file` | (none) | LLM fabricates sponsor email + chat to share data |
 | Placeholder discipline | Server-side | `send_teams_message` invocation, message > ~200 chars | Block if no `post_thinking_placeholder` for this chat in last 5 min | `src/entrabot/mcp_server.py:send_teams_message` | `ENTRABOT_SKIP_PLACEHOLDER_CHECK=true` | Substantive Teams send without "thinking…" ack |
 | Commitment-language | Server-side | `send_teams_message` invocation, message contains commitment phrase | WARN (not block): no recent `add_promise` found | `src/entrabot/mcp_server.py:send_teams_message` | `ENTRABOT_SKIP_COMMITMENT_CHECK=true` | Agent commits to "I'll do X later" without persistent promise |
+| Polling-loop circuit breaker | Server-side | Repeated unchanged/empty `read_interactions` (non-outbound), `read_teams_messages`, or timed-out `watch_teams_replies` (default ≥3 in 15 min) | Block with `PollingLoopDetectedError` pointing to `wait_for_sponsor_dm` (non-push hosts) or channel push (Claude Code); never blocks `wait_for_sponsor_dm` or `send_teams_message` auto-wait | `src/entrabot/mcp_server.py:_record_polling_call` | `ENTRABOT_SKIP_POLLING_LOOP_CHECK=true` | Model creates token-burning `/every` or `manage_schedule` timer instead of zero-token `wait_for_sponsor_dm` |
 
 ## How harness hooks are launched (all platforms)
 
@@ -144,6 +145,9 @@ Tracked in `docs/project/status.md` under "Known Issues (Open)".
 | `ENTRABOT_SKIP_PLACEHOLDER_CHECK=true` | Skip placeholder discipline for this MCP server boot |
 | `ENTRABOT_SKIP_COMMITMENT_CHECK=true` | Skip commitment-language scan |
 | `ENTRABOT_PLACEHOLDER_GRACE_SECONDS=N` | Grace window (seconds) for placeholder check (default 300) |
+| `ENTRABOT_SKIP_POLLING_LOOP_CHECK=true` | Skip repeated-read/watch polling-loop circuit breaker |
+| `ENTRABOT_POLLING_LOOP_THRESHOLD=N` | Consecutive unchanged read/watch calls before blocking (default 3, min 2) |
+| `ENTRABOT_POLLING_LOOP_WINDOW_SECONDS=N` | Rolling window (seconds) for polling-loop detection (default 900, min 10) |
 
 Bypass env vars are deliberately **server-side environment**, not
 MCP tool parameters. LLMs that can flip a parameter will flip it to

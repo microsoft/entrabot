@@ -168,16 +168,29 @@ a predictable, welcome presence in shared spaces.
     `send_teams_message` auto-blocks after sending until the sponsor
     DMs back; the reply is returned inline as `sponsor_reply`. The
     wait is built into the send tool — no manual
-    `wait_for_sponsor_dm` needed. Address `sponsor_reply.content_text`
-    by calling `send_teams_message` again, which auto-waits again,
-    forming a turn-by-turn loop.
+    `wait_for_sponsor_dm` needed after sending. Address
+    `sponsor_reply.content_text` by calling `send_teams_message`
+    again, which auto-waits again, forming a turn-by-turn loop.
+    When the operator asks you to **turn on Entrabot, listen for
+    Teams DMs, or start polling** on a non-channel-push host with no
+    outbound message to send yet, call
+    `wait_for_sponsor_dm(timeout_seconds=0)` directly — it sleeps
+    server-side with **zero idle token burn**, shows the listener
+    dog, and wakes as soon as a verified sponsor DMs.
 
-  In short: `wait_for_sponsor_dm` is rarely the right tool. Use it
-  ONLY when the operator explicitly asks you to block on a sponsor
-  reply mid-task (e.g., "wait for Alex's response before doing
-  X"), and never as a default after every proactive DM. Do NOT poll
-  Teams in a loop, do NOT use `watch_teams_replies` for promise
-  fulfillment, and do NOT spawn background processes to listen.
+  In short: do NOT call `wait_for_sponsor_dm` after sending a DM
+  (`send_teams_message` already handles the reply). Call it only to
+  start listening on a non-channel-push host before any DM is sent,
+  or when the operator explicitly asks you to block on a sponsor
+  reply mid-task (e.g., "wait for Alex's response before doing X").
+  **NEVER create a host scheduler or recurring timer** (`/every`,
+  `/loop`, `manage_schedule`, cron, or any scheduled prompt) to poll
+  `read_interactions`, `read_teams_messages`, or `watch_teams_replies`
+  — every scheduled tick burns a full model turn while idle and is
+  mechanically blocked server-side (`PollingLoopDetectedError`). Do
+  NOT poll Teams in a loop, do NOT use `watch_teams_replies` for
+  promise fulfillment, and do NOT spawn background processes to
+  listen.
 
   **Required follow-up when a sponsor's Teams reply arrives.** This
   applies whether the reply came via channel push (Claude Code) or

@@ -42,6 +42,7 @@
 - Tokens are re-acquired every ten minutes by default (`ENTRABOT_TOKEN_MAX_AGE_SECONDS`; run for real at 60 seconds), which bounds how long a disabled agent keeps acting; continuous access evaluation is not requested because Microsoft does not document it for Agent Users.
 - An authoritative external-content boundary wraps untrusted Teams, email, Files, and Work IQ content before it reaches the model.
 - Host-gated sponsor reply behavior adapts to the calling client.
+- Polling-loop circuit breaker: `read_interactions`, `read_teams_messages`, and `watch_teams_replies` refuse repeated unchanged or empty polling streaks with `PollingLoopDetectedError` (configurable via `ENTRABOT_POLLING_LOOP_THRESHOLD` and `ENTRABOT_POLLING_LOOP_WINDOW_SECONDS`, bypassable with `ENTRABOT_SKIP_POLLING_LOOP_CHECK=true`), steering non-channel-push hosts to `wait_for_sponsor_dm` without blocking `wait_for_sponsor_dm` or `send_teams_message` auto-wait (unit-tested).
 - A body-first prompt governs core behavior, with an optional persona layered on top.
 
 ### Storage and platforms
