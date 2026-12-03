@@ -41,6 +41,7 @@ from entrabot.errors import (
     AuthRefreshRequiredError,
     EntraBotError,
     MissingPlaceholderError,
+    PollingLoopDetectedError,
     TokenExchangeError,
 )
 from entrabot.identity import IdentityStateMachine, set_active_identity_state
@@ -603,7 +604,11 @@ def _capture_host_from_context() -> str:
 
 
 # Module-level state populated by _initialize().
-_state: dict[str, object] = {"cached_host": "", "recent_placeholders": {}}
+_state: dict[str, object] = {
+    "cached_host": "",
+    "recent_placeholders": {},
+    "poll_loop_history": {},
+}
 _init_lock = asyncio.Lock()
 _identity: IdentityStateMachine | None = None
 
@@ -774,6 +779,172 @@ async def _check_commitment_language(message: str, chat_id: str) -> str | None:
         "Commitment language detected ('I'll', 'at the next pause', etc.) "
         "but no recent add_promise call. If this commits to future work, "
         "create a promise via add_promise so it survives session end."
+    )
+
+
+# ---------------------------------------------------------------------------
+# Polling-loop circuit breaker (anti-DIY-scheduler gate)
+#
+# Prevents models on non-channel-push hosts (Copilot CLI, Codex, etc.) — or
+# any host — from creating token-burning recurring schedules (/every, /loop,
+# manage_schedule, cron) that repeatedly call ``read_interactions``,
+# ``read_teams_messages``, or ``watch_teams_replies`` instead of using the
+# zero-token server-side listener ``wait_for_sponsor_dm`` (the dog) or
+# ``send_teams_message`` auto-wait.
+#
+# The built-in dog (``wait_for_sponsor_dm``, ``send_teams_message`` auto-wait,
+# and ``_poll_teams_loop``) calls ``entrabot.tools.teams.read`` directly and
+# NEVER passes through this gate; entering ``wait_for_sponsor_dm`` or sending
+# a Teams message resets the tracker.
+# ---------------------------------------------------------------------------
+
+_POLLING_LOOP_DEFAULT_THRESHOLD = 3
+_POLLING_LOOP_DEFAULT_WINDOW_SECONDS = 900
+
+
+def _has_channel_push() -> bool:
+    """Return True if the active host delivers ``notifications/claude/channel``."""
+    host = _current_host()
+    cached = str(_state.get("cached_host") or "")
+    return host in _CHANNEL_PUSH_HOSTS or cached in _CHANNEL_PUSH_HOSTS
+
+
+def _polling_loop_guard_disabled() -> bool:
+    return os.environ.get("ENTRABOT_SKIP_POLLING_LOOP_CHECK", "").lower() in (
+        "true",
+        "1",
+        "yes",
+    )
+
+
+def _polling_loop_limits() -> tuple[int, int]:
+    try:
+        threshold = int(
+            os.environ.get(
+                "ENTRABOT_POLLING_LOOP_THRESHOLD",
+                str(_POLLING_LOOP_DEFAULT_THRESHOLD),
+            )
+        )
+    except ValueError:
+        threshold = _POLLING_LOOP_DEFAULT_THRESHOLD
+    try:
+        window = int(
+            os.environ.get(
+                "ENTRABOT_POLLING_LOOP_WINDOW_SECONDS",
+                str(_POLLING_LOOP_DEFAULT_WINDOW_SECONDS),
+            )
+        )
+    except ValueError:
+        window = _POLLING_LOOP_DEFAULT_WINDOW_SECONDS
+    return max(threshold, 2), max(window, 10)
+
+
+def _reset_polling_loop_tracker() -> None:
+    """Clear accumulated read/watch poll streaks (called when using the dog or sending)."""
+    _state["poll_loop_history"] = {}
+
+
+def _fingerprint_records(items: list[dict], id_keys: tuple[str, ...]) -> str:
+    """Stable signature of a returned message/interaction list."""
+    if not items:
+        return "empty"
+    tokens: list[str] = []
+    for item in items:
+        if not isinstance(item, dict):
+            tokens.append(str(item))
+            continue
+        parts = [str(item.get(k) or "") for k in id_keys]
+        tokens.append("|".join(parts))
+    return ";".join(tokens)
+
+
+def _record_polling_call(
+    tool_name: str,
+    scope_key: tuple[str, ...],
+    fingerprint: str,
+) -> None:
+    """Track unchanged read results and raise ``PollingLoopDetectedError`` on loops."""
+    if _polling_loop_guard_disabled():
+        return
+    threshold, window = _polling_loop_limits()
+    now = time.monotonic()
+    history: dict[tuple[str, ...], list[tuple[float, str]]] = _state.setdefault(  # type: ignore[assignment]
+        "poll_loop_history", {}
+    )
+    recent = [(ts, fp) for ts, fp in history.get(scope_key, []) if now - ts <= window]
+    if recent and recent[-1][1] != fingerprint:
+        # New data arrived — reset the unchanged-result streak.
+        recent = [(now, fingerprint)]
+    else:
+        recent.append((now, fingerprint))
+    history[scope_key] = recent
+    if len(recent) >= threshold:
+        raise PollingLoopDetectedError(
+            tool_name=tool_name,
+            call_count=len(recent),
+            window_seconds=window,
+            has_channel_push=_has_channel_push(),
+        )
+
+
+def _check_watch_polling_before_sleep(scope_key: tuple[str, ...]) -> None:
+    """Refuse a repeated ``watch_teams_replies`` call before sleeping again."""
+    if _polling_loop_guard_disabled():
+        return
+    threshold, window = _polling_loop_limits()
+    now = time.monotonic()
+    history: dict[tuple[str, ...], list[tuple[float, str]]] = _state.setdefault(  # type: ignore[assignment]
+        "poll_loop_history", {}
+    )
+    recent = [
+        (ts, fp)
+        for ts, fp in history.get(scope_key, [])
+        if now - ts <= window and fp == "timed_out"
+    ]
+    history[scope_key] = recent
+    if len(recent) >= threshold - 1:
+        raise PollingLoopDetectedError(
+            tool_name="watch_teams_replies",
+            call_count=len(recent) + 1,
+            window_seconds=window,
+            has_channel_push=_has_channel_push(),
+        )
+
+
+def _record_watch_outcome(scope_key: tuple[str, ...], *, timed_out: bool) -> None:
+    """Record a ``watch_teams_replies`` outcome (clear on real reply, track on timeout)."""
+    if _polling_loop_guard_disabled():
+        return
+    _, window = _polling_loop_limits()
+    history: dict[tuple[str, ...], list[tuple[float, str]]] = _state.setdefault(  # type: ignore[assignment]
+        "poll_loop_history", {}
+    )
+    if not timed_out:
+        history.pop(scope_key, None)
+        return
+    now = time.monotonic()
+    recent = [
+        (ts, fp)
+        for ts, fp in history.get(scope_key, [])
+        if now - ts <= window and fp == "timed_out"
+    ]
+    recent.append((now, "timed_out"))
+    history[scope_key] = recent
+
+
+def _polling_loop_error_json(exc: PollingLoopDetectedError) -> str:
+    remediation = (
+        "stop any /every, /loop, or manage_schedule loop and end your turn "
+        "(Claude Code pushes inbound Teams messages)"
+        if exc.has_channel_push
+        else "stop any /every, /loop, or manage_schedule loop and call wait_for_sponsor_dm"
+    )
+    return json.dumps(
+        {
+            "error": str(exc),
+            "error_type": "PollingLoopDetectedError",
+            "remediation": remediation,
+        }
     )
 
 
@@ -3881,9 +4052,8 @@ async def send_teams_message(
     # Determine whether to auto-wait for a sponsor reply.
     # Claude Code has the notifications/channel push so it doesn't need
     # to block here. All other hosts (Copilot CLI, Codex, etc.) do.
-    host = _current_host()
-    cached = str(_state.get("cached_host") or "")
-    has_channel_push = host in _CHANNEL_PUSH_HOSTS or cached in _CHANNEL_PUSH_HOSTS
+    _reset_polling_loop_tracker()
+    has_channel_push = _has_channel_push()
 
     should_wait = not has_channel_push
 
@@ -5071,6 +5241,14 @@ async def read_teams_messages(chat_id: str, count: int = 5) -> str:
     created with create_chat, or the meta.chat_id from a channel
     notification.
 
+    Not for scheduled or loop polling: do NOT call this tool on a
+    recurring timer (``/every``, ``/loop``, ``manage_schedule``, cron)
+    to wait for new Teams messages — each tick burns a full model turn
+    and repeated unchanged reads trip ``PollingLoopDetectedError``. On
+    non-channel-push hosts (Copilot CLI, Codex), call
+    ``wait_for_sponsor_dm`` instead (zero idle token burn); on Claude
+    Code, rely on ``notifications/claude/channel``.
+
     Authentication is automatic. No credentials needed.
 
     Args:
@@ -5111,6 +5289,17 @@ async def read_teams_messages(chat_id: str, count: int = 5) -> str:
         chat_id=str(target_chat),
         count=count,
     )
+    try:
+        _record_polling_call(
+            "read_teams_messages",
+            ("read_teams_messages", str(target_chat)),
+            _fingerprint_records(
+                result if isinstance(result, list) else [],
+                ("message_id", "sent_at"),
+            ),
+        )
+    except PollingLoopDetectedError as exc:
+        return _polling_loop_error_json(exc)
     return json.dumps(result, indent=2)
 
 
@@ -5137,8 +5326,11 @@ async def watch_teams_replies(
     didn't just send to, or a host-specific fallback) — not as a default
     "send then watch" step, which would double-wait.
 
-    If timed_out is true, the human hasn't replied yet. You can call this
-    again with a longer timeout, or move on and check back later.
+    If timed_out is true, the human hasn't replied yet. Do NOT call this
+    tool in a loop or from a host scheduler (``/every``, ``/loop``,
+    ``manage_schedule``, cron) — repeated timed-out calls trip
+    ``PollingLoopDetectedError``. To wait continuously for a sponsor DM
+    with zero idle token burn, call ``wait_for_sponsor_dm`` instead.
 
     Args:
         chat_id: The chat to watch. Required — pass the chat_id of the
@@ -5163,6 +5355,12 @@ async def watch_teams_replies(
                 )
             }
         )
+
+    watch_scope = ("watch_teams_replies", str(chat_id))
+    try:
+        _check_watch_polling_before_sleep(watch_scope)
+    except PollingLoopDetectedError as exc:
+        return _polling_loop_error_json(exc)
 
     # Identity-by-UPN (Learning #69). Match self-authored on canonical UPN and
     # AAD object-id, never displayName.
@@ -5244,6 +5442,7 @@ async def watch_teams_replies(
 
             # Return newest-last (Graph returns newest-first)
             new_msgs.sort(key=lambda m: m.get("sent_at", ""))
+            _record_watch_outcome(watch_scope, timed_out=False)
             return json.dumps(
                 {
                     "messages": new_msgs,
@@ -5255,6 +5454,7 @@ async def watch_teams_replies(
 
         elapsed = time.monotonic() - start
         if elapsed >= timeout:
+            _record_watch_outcome(watch_scope, timed_out=True)
             return json.dumps(
                 {
                     "messages": [],
@@ -5275,21 +5475,32 @@ async def wait_for_sponsor_dm(
 ) -> str:
     """Block until a Sponsor sends a Teams DM, then return their message.
 
-    **When to call this tool.** Only when the operator explicitly asks
-    you to block until a sponsor replies mid-task (e.g. "wait for
-    Alex's response before doing X", "block until they reply"). This
-    is NOT the default follow-up to a proactive DM: ``send_teams_message``
-    already handles that reply on its own — it auto-waits server-side on
-    hosts without a channel push (Copilot CLI, Codex) and returns the
-    sponsor's reply inline as ``sponsor_reply``, while channel-push hosts
-    (Claude Code) receive the reply as a later channel notification and
-    should end the turn after sending instead of waiting. Calling this
-    tool after every send would double-wait on top of that built-in
-    behavior. Reach for ``wait_for_sponsor_dm`` only for the rare
-    explicit-block request described above, not as routine housekeeping
-    after a DM.
+    **When to call this tool.** Call this tool in two cases:
+    1. **Starting a listener on a non-channel-push host (Copilot CLI,
+       Codex, etc.)**: when the operator asks you to "turn on Entrabot",
+       "listen for Teams DMs", or "start polling" without sending a
+       message first. Call ``wait_for_sponsor_dm(timeout_seconds=0)``
+       directly — it sleeps server-side with **zero idle token burn**,
+       polls Teams every 5s, displays the listener dog, and wakes as
+       soon as a verified sponsor DMs.
+    2. **Explicit mid-task block on any host**: when the operator
+       explicitly asks you to block until a sponsor replies before
+       continuing (e.g. "wait for Alex's response before doing X").
 
-    A worked example of the rare explicit case: the operator says "I'm
+    This is NOT needed after ``send_teams_message`` — ``send_teams_message``
+    already handles the reply on its own (auto-waiting server-side on
+    hosts without channel push and returning ``sponsor_reply`` inline,
+    while Claude Code receives a channel notification and should end the
+    turn instead of calling this tool). Calling this tool after every
+    send would double-wait on top of that built-in behavior.
+
+    **NEVER replace this tool with a host scheduler or timer**
+    (``/every``, ``/loop``, ``manage_schedule``, cron) polling
+    ``read_interactions`` or ``read_teams_messages``. Every scheduled
+    tick burns a full model turn while idle and is mechanically blocked
+    server-side by ``PollingLoopDetectedError``.
+
+    A worked example of the explicit mid-task case: the operator says "I'm
     going to lunch, ping me when the build's green — and wait for my
     reply before doing anything else." Send the human a heads-up via
     ``send_teams_message`` first (so they know what to expect), do the
@@ -5326,10 +5537,10 @@ async def wait_for_sponsor_dm(
     longer ``timeout_seconds``, or ask the operator in the host CLI
     what to do next.
 
-    Why this exists: when the operator wants the session held until the
-    sponsor answers, this tool turns the wait into a tool call so the next sponsor DM is
-    handled in-session — no spawned daemon, no PTY hijack, no screen
-    blanking. Ctrl+C in the host CLI cancels cleanly.
+    Why this exists: this tool turns waiting into a zero-token MCP tool
+    call so the next sponsor DM is handled in-session — no spawned
+    daemon, no PTY hijack, no screen blanking, no token-burning
+    scheduler. Ctrl+C in the host CLI cancels cleanly.
 
     Sponsor gating is mechanical: non-Sponsor messages never reach the
     return value. The wait silently dedupes already-returned messages
@@ -5361,6 +5572,7 @@ async def wait_for_sponsor_dm(
     )
 
     await _initialize()
+    _reset_polling_loop_tracker()
 
     config = _state.get("config") or get_config()
     agent_id = (
@@ -6000,6 +6212,14 @@ async def read_interactions(
     not a pre-send sweep of recent history, because ingesting raw
     message text makes outbound replies echo the other person's phrasing.
 
+    Not for scheduled or loop polling: do NOT call this tool on a
+    recurring timer (``/every``, ``/loop``, ``manage_schedule``, cron)
+    to poll for inbound Teams messages — each tick burns a full model
+    turn and repeated unchanged calls trip ``PollingLoopDetectedError``.
+    On non-channel-push hosts (Copilot CLI, Codex), call
+    ``wait_for_sponsor_dm`` instead (zero idle token burn); on Claude
+    Code, rely on ``notifications/claude/channel``.
+
     Args:
         chat_id: Teams chat ID. For outbound entries this matches
             ``recipient``; for inbound, ``metadata.chat_id``. Empty
@@ -6029,6 +6249,24 @@ async def read_interactions(
         )
     except ValueError as exc:
         return json.dumps({"error": str(exc)})
+    if direction.strip().lower() != "outbound":
+        try:
+            _record_polling_call(
+                "read_interactions",
+                (
+                    "read_interactions",
+                    chat_id or "*",
+                    direction.strip().lower() or "*",
+                    sender.strip().lower() or "*",
+                    action.strip() or "*",
+                ),
+                _fingerprint_records(
+                    entries if isinstance(entries, list) else [],
+                    ("content_ref", "timestamp", "summary"),
+                ),
+            )
+        except PollingLoopDetectedError as exc:
+            return _polling_loop_error_json(exc)
     return json.dumps(entries, indent=2)
 
 

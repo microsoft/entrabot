@@ -26,7 +26,7 @@ What happens after step 3 depends on the host:
 
 - **Claude Code** — end the turn after sending. The background poll delivers the sponsor's reply as a next-turn `notifications/claude/channel` push. Do not call `wait_for_sponsor_dm` here; it blocks the session and freezes the conversation.
 - **Non-channel-push hosts** (Copilot CLI and others) — `send_teams_message` auto-blocks after sending and returns the sponsor's reply inline as `sponsor_reply`. No extra wait call is needed.
-- **`wait_for_sponsor_dm`** is reserved for the rare case where the operator explicitly asks the agent to block until a reply arrives, independent of a send. Never poll it in a loop.
+- **`wait_for_sponsor_dm`** is used in two cases: (1) starting a zero-idle-token listen session on a non-channel-push host before sending any DM (`wait_for_sponsor_dm(timeout_seconds=0)`), or (2) when the operator explicitly asks the agent to block until a reply arrives mid-task. Never poll in a loop and never replace it with a host scheduler (`/every`, `/loop`, `manage_schedule`, cron) — repeated unchanged `read_interactions` / `read_teams_messages` / `watch_teams_replies` calls are mechanically blocked server-side (`PollingLoopDetectedError`).
 
 This behavior is determined server-side by host detection (the connected client's `clientInfo.name`), not by a parameter the model can set. See [Security Boundaries](../architecture/security-boundaries.md) for why behavioral switches like this are not exposed as tool parameters.
 
