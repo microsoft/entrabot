@@ -3319,7 +3319,9 @@ def _log_interaction_safe(**kwargs) -> None:
             logger.warning("interaction log failed: %s", exc)
 
 
-async def _run_daily_summary_internal(*, day: str | None = None, send: bool = True) -> dict:
+async def _run_daily_summary_internal(
+    *, day: str | None = None, send: bool = True, scheduled: bool = False
+) -> dict:
     """Read today's log → triage → render → archive → optionally send."""
     from entrabot.tools.daily_summary import (
         archive_summary,
@@ -3361,13 +3363,36 @@ async def _run_daily_summary_internal(*, day: str | None = None, send: bool = Tr
                     for decision in refused
                 ],
             }
-        await _ensure_valid_token()
-        await _with_token_retry(
-            send_summary_email,
-            html=html,
-            subject=f"Daily summary — {target_day}",
-            to=recipients,
-        )
+        if scheduled:
+            from entrabot.tools.daily_summary import (
+                claim_summary_send,
+                mark_summary_sent,
+            )
+
+            if not claim_summary_send(target_day):
+                return {
+                    "day": target_day,
+                    "archive_path": str(archive_path),
+                    "sent_to": [],
+                    "recipient_source": recipient_source,
+                    "skipped": True,
+                }
+        try:
+            await _ensure_valid_token()
+            await _with_token_retry(
+                send_summary_email,
+                html=html,
+                subject=f"Daily summary — {target_day}",
+                to=recipients,
+            )
+        except Exception:
+            if scheduled:
+                from entrabot.tools.daily_summary import mark_summary_send_failed
+
+                mark_summary_send_failed(target_day, error="Graph send failed")
+            raise
+        if scheduled:
+            mark_summary_sent(target_day)
         sent_to = recipients
         # Record the outbound summary in the log itself.
         _log_interaction_safe(
@@ -3420,7 +3445,13 @@ async def _background_daily_summary() -> None:
             ):
                 continue
 
-            result = await _run_daily_summary_internal(send=True)
+            from entrabot.tools.daily_summary import scheduled_summary_day
+
+            result = await _run_daily_summary_internal(
+                day=scheduled_summary_day(nxt),
+                send=True,
+                scheduled=True,
+            )
             if logger:
                 logger.info("Daily summary sent: %s", result)
 
