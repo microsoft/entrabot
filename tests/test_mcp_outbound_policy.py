@@ -175,7 +175,19 @@ class TestOtherToolsThatReachSomeoneNew:
     async def test_the_daily_summary_is_not_sent_to_an_external_non_sponsor(
         self, world: dict, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        world["config"].human_user_mails[:] = ["someone@gmail.com"]
+        from entrabot.identity.sponsors import AgentIdentitySponsor
+
+        monkeypatch.setattr(
+            mcp_server,
+            "_directory_sponsors",
+            AsyncMock(
+                return_value=[
+                    AgentIdentitySponsor(
+                        user_id="u-1", user_principal_name=None, mail="someone@gmail.com"
+                    )
+                ]
+            ),
+        )
         monkeypatch.setattr("entrabot.tools.interaction_log.read_day", lambda day: [])
         monkeypatch.setattr(
             "entrabot.tools.daily_summary.archive_summary", lambda **kwargs: "/tmp/summary.html"
@@ -189,8 +201,7 @@ class TestOtherToolsThatReachSomeoneNew:
 
 
 class TestDailySummaryRecipient:
-    """The summary goes to the Agent Identity's sponsors as the directory lists them; .env
-    is used only when the directory gives no sponsor address."""
+    """The Agent User summary goes only to sponsors identified by the directory."""
 
     @pytest.fixture(autouse=True)
     def _no_log(self, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -230,7 +241,7 @@ class TestDailySummaryRecipient:
         result = await mcp_server._run_daily_summary_internal(day="2026-11-14")
         assert result["sent_to"] == ["pat@contoso.com", "lee@contoso.com"]
 
-    async def test_env_when_no_sponsor_record_can_be_read(
+    async def test_no_fallback_when_no_sponsor_record_can_be_read(
         self, world: dict, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         world["config"].human_user_mails[:] = ["pat@contoso.com"]
@@ -238,11 +249,33 @@ class TestDailySummaryRecipient:
             mcp_server, "_directory_sponsors", AsyncMock(return_value=[self._sponsor("u-1")])
         )
         result = await mcp_server._run_daily_summary_internal(day="2026-11-14")
-        assert result["sent_to"] == ["pat@contoso.com"]
-        assert result["recipient_source"] == "env"
+        assert result["sent_to"] == [] and world["graph"] == []
+        assert result["recipient_source"] == "none"
 
-    async def test_env_when_the_directory_cannot_be_read(self, world: dict) -> None:
+    async def test_no_fallback_when_the_directory_cannot_be_read(self, world: dict) -> None:
         world["config"].human_user_mails[:] = ["pat@contoso.com"]
+        result = await mcp_server._run_daily_summary_internal(day="2026-11-14")
+        assert result["sent_to"] == [] and world["graph"] == []
+        assert result["recipient_source"] == "none"
+
+    async def test_no_fallback_when_directory_has_no_sponsors(
+        self, world: dict, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        world["config"].human_user_mails[:] = ["pat@contoso.com"]
+        monkeypatch.setattr(mcp_server, "_directory_sponsors", AsyncMock(return_value=[]))
+        result = await mcp_server._run_daily_summary_internal(day="2026-11-14")
+        assert result["sent_to"] == [] and world["graph"] == []
+        assert result["recipient_source"] == "none"
+
+    async def test_delegated_session_retains_configured_recipient(
+        self, world: dict, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        from types import SimpleNamespace
+
+        world["config"].human_user_mails[:] = ["pat@contoso.com"]
+        monkeypatch.setattr(
+            mcp_server, "_identity", SimpleNamespace(session=SimpleNamespace(auth_mode="delegated"))
+        )
         result = await mcp_server._run_daily_summary_internal(day="2026-11-14")
         assert result["sent_to"] == ["pat@contoso.com"]
         assert result["recipient_source"] == "env"

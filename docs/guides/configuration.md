@@ -44,7 +44,7 @@ The human "sponsor" behind an Agent User can be one person or several (e.g. a sh
 Precedence and list rules:
 
 - The plural CSV variables (`_IDS`, `_UPNS`) take precedence when set. If a plural variable is empty or unset, it falls back to parsing the corresponding singular variable (`ENTRABOT_HUMAN_USER_ID` / `ENTRABOT_HUMAN_UPN`) as a one-item (or comma-separated) list.
-- The server takes its sponsors from the directory (the Agent Identity's sponsors), not from these variables, when it checks senders and recipients and when it sends the daily summary. `.env`'s first `ENTRABOT_HUMAN_USER_MAILS` address gets the daily summary only when the directory gives no sponsor address. `--diagnose` warns when `.env` names a sponsor the directory doesn't list ("Agent sponsor").
+- The server takes its sponsors from the directory (the Agent Identity's sponsors), not from these variables, when it checks senders and recipients and when it sends the daily summary. An Agent User summary is not sent when the directory gives no sponsor address; a manually triggered delegated summary uses `.env`'s first `ENTRABOT_HUMAN_USER_MAILS` address. `--diagnose` warns when `.env` names a sponsor the directory doesn't list ("Agent sponsor").
 - `ENTRABOT_HUMAN_USER_TENANT_IDS` and `ENTRABOT_HUMAN_USER_TYPES` are parsed preserving empty entries between commas (rather than dropping them), because they are **parallel lists**: position *N* in the tenant-IDs list corresponds to position *N* in the sponsor-IDs/UPNs list. Dropping an empty entry would silently misalign every sponsor after it.
 
 ## Runtime mode and behavior

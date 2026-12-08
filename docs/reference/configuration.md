@@ -30,7 +30,7 @@ See [Configuration guide § Identity and tenant](../guides/configuration.md#iden
 | `ENTRABOT_HUMAN_USER_ID` / `ENTRABOT_HUMAN_USER_IDS` | Unset by default; at least one sponsor identifier is expected in practice. Plural CSV takes precedence over the singular. |
 | `ENTRABOT_HUMAN_UPN` / `ENTRABOT_HUMAN_UPNS` | Unset by default. Plural CSV takes precedence over the singular. |
 | `ENTRABOT_HUMAN_USER_TENANT_IDS` | Unset by default; optional, index-aligned with the sponsor ID/UPN lists (cross-tenant sponsors). |
-| `ENTRABOT_HUMAN_USER_MAILS` | Unset by default; optional. The first address gets the daily summary only when the directory gives no sponsor address. |
+| `ENTRABOT_HUMAN_USER_MAILS` | Unset by default; optional. The first address gets a manually triggered delegated daily summary; Agent User summaries use directory sponsors only. |
 | `ENTRABOT_HUMAN_USER_TYPES` | Unset by default; optional, index-aligned with the sponsor ID/UPN lists (e.g. member/guest). |
 
 See [Configuration guide § Sponsor / human owner](../guides/configuration.md#sponsor-human-owner).
