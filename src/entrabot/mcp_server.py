@@ -1011,21 +1011,21 @@ async def _directory_sponsors() -> list | None:
 
 
 async def _daily_summary_recipients(config: EntraBotConfig) -> tuple[list[str], str]:
-    """Who gets the daily summary, and where that came from: every directory sponsor whose
-    record gives an address ("directory"); .env's first sponsor address only when the
-    directory gives none ("env"). The recipient policy still checks whichever it is."""
+    """Use directory sponsor addresses for Agent Users; delegated sessions use .env."""
     from entrabot.identity.sponsors import sponsor_addresses
 
+    if _identity and _identity.session.auth_mode == "delegated":
+        return list(config.human_user_mails[:1]), "env"
     sponsors = await _directory_sponsors()
     addresses = sponsor_addresses(sponsors) if sponsors else []
     if addresses:
         return addresses, "directory"
-    if logger and config.human_user_mails:
+    if logger:
         logger.warning(
-            "Daily summary: no sponsor address from the directory; using .env's "
-            "ENTRABOT_HUMAN_USER_MAILS. Run the diagnose check to see why."
+            "Daily summary: no sponsor address from the directory; not sending. "
+            "Run the diagnose check to see why."
         )
-    return list(config.human_user_mails[:1]), "env"
+    return [], "none"
 
 
 async def _requesting_chat_members() -> frozenset[str]:
@@ -6062,8 +6062,9 @@ async def run_daily_summary(
     Reads the interaction log for *day* (UTC, ``YYYY-MM-DD``; defaults to
     today), sorts entries into three buckets — ``needs_you``, ``handled``,
     ``heads_up`` — renders an HTML summary, archives it to
-    ``<data_dir>/summaries/<day>.html``, and emails it to the primary
-    sponsor via Graph ``/me/sendMail`` (when *send* is True).
+    ``<data_dir>/summaries/<day>.html``, and emails directory sponsors
+    via Graph ``/me/sendMail`` (when *send* is True and addresses are available).
+    A delegated session uses the first configured sponsor address instead.
 
     The scheduler fires this automatically at 5pm PDT each day when
     running in ``agent_user`` mode. Use this tool to trigger an ad-hoc

@@ -30,9 +30,10 @@ setup again. `--diagnose` warns about this ("Agent sponsor").
 ### The daily summary goes to the wrong person, or to nobody
 
 The daily summary goes to every sponsor the directory lists on the Agent Identity whose user
-record gives an address. `.env`'s first `ENTRABOT_HUMAN_USER_MAILS` address is used only when
-the directory gives none. The result's `recipient_source` says which was used (`directory` or
-`env`). The recipient policy still checks each recipient.
+record gives an address. If none is available, the Agent User summary is archived but not
+sent. A manually triggered delegated summary uses `.env`'s first
+`ENTRABOT_HUMAN_USER_MAILS` address. The result's `recipient_source` is `directory`, `env`,
+or `none`. The recipient policy still checks each recipient.
 
 Run `./scripts/setup.sh --diagnose` (Windows: `scripts\setup-windows.cmd -Diagnose`) and read
 the "Agent sponsor" line:
@@ -43,9 +44,9 @@ the "Agent sponsor" line:
   the Microsoft Entra admin center.
 - **The agent cannot read a sponsor's user record.** That sponsor is matched by user ID only,
   mail to them passes the recipient policy only as a home-tenant address, and when no
-  sponsor's record can be read the summary falls back to `.env`. Run setup again: it grants
+  sponsor's record can be read the summary is not sent. Run setup again: it grants
   the agent's Microsoft Graph permissions, which let it read user records.
-- **Could not read the Agent Identity's sponsors.** The summary falls back to `.env`. Run the
+- **Could not read the Agent Identity's sponsors.** The summary is not sent. Run the
   check again; if it persists, check the agent in the Microsoft Entra admin center.
 
 ## Audit
