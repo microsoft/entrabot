@@ -27,8 +27,12 @@ import respx
 from entrabot.tools.daily_summary import (
     GRAPH_SENDMAIL_URL,
     archive_summary,
+    claim_summary_send,
+    mark_summary_send_failed,
+    mark_summary_sent,
     next_run_at,
     render_summary_html,
+    scheduled_summary_day,
     send_summary_email,
     triage_interactions,
 )
@@ -538,6 +542,25 @@ class TestNextRunAt:
         now = datetime(2026, 4, 17, 0, 0, tzinfo=UTC)
         nxt = next_run_at(now=now)
         assert nxt == datetime(2026, 4, 18, 0, 0, tzinfo=UTC)
+
+
+class TestScheduledSummaryClaims:
+    def test_scheduled_day_is_previous_utc_day(self) -> None:
+        trigger = datetime(2026, 4, 17, 0, 0, tzinfo=UTC)
+        assert scheduled_summary_day(trigger) == "2026-04-16"
+
+    def test_claim_and_sent_marker_are_durable(self, tmp_data_dir: Path) -> None:
+        now = datetime(2026, 4, 17, 0, 1, tzinfo=UTC)
+        assert claim_summary_send("2026-04-16", now=now) is True
+        assert claim_summary_send("2026-04-16", now=now) is False
+        mark_summary_sent("2026-04-16", sent_at=now)
+        assert claim_summary_send("2026-04-16", now=now) is False
+
+    def test_failed_claim_can_retry_and_is_not_a_sent_marker(self, tmp_data_dir: Path) -> None:
+        now = datetime(2026, 4, 17, 0, 1, tzinfo=UTC)
+        assert claim_summary_send("2026-04-16", now=now) is True
+        mark_summary_send_failed("2026-04-16", failed_at=now, error="timeout")
+        assert claim_summary_send("2026-04-16", now=now) is True
 
 
 class TestArchiveOnWindowsLocale:

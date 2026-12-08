@@ -34,6 +34,8 @@ logger = logging.getLogger("entrabot.tools.daily_summary")
 GRAPH_SENDMAIL_URL = "https://graph.microsoft.com/v1.0/me/sendMail"
 PDT_OFFSET = timedelta(hours=7)  # UTC - 7 (DST-assumed; West Coast in April)
 
+CLAIM_LEASE_SECONDS = 60 * 60
+
 
 class SummaryBuckets(TypedDict):
     needs_you: list[dict]
@@ -245,8 +247,80 @@ def archive_summary(*, day: str, html: str, buckets: SummaryBuckets) -> str:
 
 
 # ---------------------------------------------------------------------------
-# Scheduling
+# Scheduling and send claims
 # ---------------------------------------------------------------------------
+def scheduled_summary_day(trigger: datetime) -> str:
+    """Return the UTC day completed by a scheduled 5pm-Pacific trigger."""
+    trigger_utc = trigger if trigger.tzinfo is not None else trigger.replace(tzinfo=UTC)
+    trigger_utc = trigger_utc.astimezone(UTC)
+    return (trigger_utc - timedelta(days=1)).strftime("%Y-%m-%d")
+
+
+def _send_claim_key(day: str) -> str:
+    return f"summaries/{day}.send.json"
+
+
+def _claim_payload(status: str, now: datetime, *, error: str | None = None) -> str:
+    payload: dict[str, object] = {"status": status, "updated_at": now.isoformat()}
+    if error:
+        payload["error"] = error[:200]
+    return json.dumps(payload, sort_keys=True)
+
+
+def claim_summary_send(day: str, *, now: datetime | None = None) -> bool:
+    """Atomically claim a scheduled summary send for a UTC day."""
+    now = now or datetime.now(UTC)
+    backend = get_backend()
+    key = _send_claim_key(day)
+    existing, etag = backend.read_text_with_etag(key)
+    if existing:
+        try:
+            state = json.loads(existing)
+        except json.JSONDecodeError:
+            state = {}
+        if state.get("status") == "sent":
+            return False
+        if state.get("status") == "claimed":
+            try:
+                claimed_at = datetime.fromisoformat(str(state["updated_at"]))
+                if claimed_at.tzinfo is None:
+                    claimed_at = claimed_at.replace(tzinfo=UTC)
+                age = (now.astimezone(UTC) - claimed_at.astimezone(UTC)).total_seconds()
+                if age < CLAIM_LEASE_SECONDS:
+                    return False
+            except (KeyError, TypeError, ValueError):
+                return False
+    payload = _claim_payload("claimed", now)
+    try:
+        if existing is None:
+            backend.write_text(key, payload, if_absent=True)
+        else:
+            backend.write_text(key, payload, if_match=etag)
+        return True
+    except Exception as exc:
+        from entrabot.storage.blob import ConcurrencyError
+
+        if isinstance(exc, ConcurrencyError):
+            return False
+        raise
+
+
+def mark_summary_sent(day: str, *, sent_at: datetime | None = None) -> None:
+    get_backend().write_text(
+        _send_claim_key(day),
+        _claim_payload("sent", sent_at or datetime.now(UTC)),
+    )
+
+
+def mark_summary_send_failed(
+    day: str, *, failed_at: datetime | None = None, error: str = "send failed"
+) -> None:
+    get_backend().write_text(
+        _send_claim_key(day),
+        _claim_payload("failed", failed_at or datetime.now(UTC), error=error),
+    )
+
+
 def next_run_at(*, now: datetime, hour_pdt: int = 17) -> datetime:
     """Return the next 5pm-PDT trigger strictly in the future (UTC-aware)."""
     pdt_now = (now - PDT_OFFSET).replace(tzinfo=None)
