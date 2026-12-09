@@ -285,6 +285,49 @@ class TestDailySummaryRecipient:
         result = await mcp_server._run_daily_summary_internal(day="2026-11-14")
         assert result["sent_to"] == [] and world["graph"] == []
 
+    async def test_post_send_audit_failure_keeps_scheduled_claim_sent(
+        self,
+        world: dict,
+        tmp_path,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        from entrabot.storage.backend import get_backend
+        from entrabot.tools.daily_summary import PostSendAuditError
+
+        monkeypatch.setenv("ENTRABOT_DATA_DIR", str(tmp_path))
+        monkeypatch.setenv("ENTRABOT_KEEP_MEMORY_LOCAL", "true")
+        monkeypatch.delenv("ENTRABOT_BLOB_ENDPOINT", raising=False)
+        monkeypatch.delenv("ENTRABOT_BLOB_CONTAINER", raising=False)
+        monkeypatch.setattr(
+            mcp_server,
+            "_directory_sponsors",
+            AsyncMock(return_value=[self._sponsor("u-1", "pat@contoso.com")]),
+        )
+
+        async def graph_accept_then_audit_fails(**kwargs):
+            raise PostSendAuditError(RuntimeError("audit disk full"))
+
+        async def invoke_send(fn, **kwargs):
+            world["graph"].append({"fn": getattr(fn, "__name__", str(fn)), **kwargs})
+            await fn(**kwargs)
+
+        monkeypatch.setattr(mcp_server, "_with_token_retry", invoke_send)
+        monkeypatch.setattr(
+            "entrabot.tools.daily_summary.send_summary_email",
+            graph_accept_then_audit_fails,
+        )
+
+        with pytest.raises(PostSendAuditError, match="audit disk full"):
+            await mcp_server._run_daily_summary_internal(
+                day="2026-11-14",
+                scheduled=True,
+            )
+
+        marker_text = get_backend().read_text("summaries/2026-11-14.send.json")
+        assert marker_text is not None
+        marker = json.loads(marker_text)
+        assert marker["status"] == "sent"
+
 
 class TestAuditFailsClosed:
     @pytest.fixture

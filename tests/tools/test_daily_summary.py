@@ -17,7 +17,8 @@ The triage heuristic is deterministic and rule-based (no LLM):
 
 from __future__ import annotations
 
-from datetime import UTC, datetime
+import multiprocessing
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import httpx
@@ -44,6 +45,18 @@ def tmp_data_dir(tmp_path, monkeypatch):
     monkeypatch.delenv("ENTRABOT_BLOB_ENDPOINT", raising=False)
     monkeypatch.delenv("ENTRABOT_BLOB_CONTAINER", raising=False)
     return tmp_path
+
+
+def _claim_from_process(data_dir: str, barrier, queue) -> None:
+    import os
+
+    os.environ["ENTRABOT_DATA_DIR"] = data_dir
+    os.environ["ENTRABOT_KEEP_MEMORY_LOCAL"] = "true"
+    os.environ.pop("ENTRABOT_BLOB_ENDPOINT", None)
+    os.environ.pop("ENTRABOT_BLOB_CONTAINER", None)
+    barrier.wait()
+    now = datetime(2026, 4, 17, 0, 1, tzinfo=UTC)
+    queue.put(claim_summary_send("2026-04-16", now=now))
 
 
 def _entry(
@@ -490,6 +503,29 @@ class TestSendSummary:
 
         assert not send_called
 
+    @pytest.mark.asyncio
+    async def test_success_audit_failure_surfaces_after_graph_acceptance(self, monkeypatch) -> None:
+        from entrabot.tools.daily_summary import PostSendAuditError
+
+        async def fake_send_email(**_kwargs):
+            return None
+
+        def fake_log_event(**kwargs):
+            if kwargs["outcome"] == "success":
+                raise RuntimeError("audit disk full")
+            return {"event_id": "evt-pending", **kwargs}
+
+        monkeypatch.setattr("entrabot.tools.email.send_email", fake_send_email)
+        monkeypatch.setattr("entrabot.tools.audit.log_event", fake_log_event)
+
+        with pytest.raises(PostSendAuditError, match="audit disk full"):
+            await send_summary_email(
+                token="tok",
+                html="<p>summary</p>",
+                subject="Daily summary",
+                to=["alice@example.com"],
+            )
+
 
 # ---------------------------------------------------------------------------
 # archive_summary
@@ -551,16 +587,67 @@ class TestScheduledSummaryClaims:
 
     def test_claim_and_sent_marker_are_durable(self, tmp_data_dir: Path) -> None:
         now = datetime(2026, 4, 17, 0, 1, tzinfo=UTC)
-        assert claim_summary_send("2026-04-16", now=now) is True
-        assert claim_summary_send("2026-04-16", now=now) is False
-        mark_summary_sent("2026-04-16", sent_at=now)
-        assert claim_summary_send("2026-04-16", now=now) is False
+        claim_id = claim_summary_send("2026-04-16", now=now)
+        assert claim_id is not None
+        assert claim_summary_send("2026-04-16", now=now) is None
+        assert mark_summary_sent("2026-04-16", claim_id=claim_id, sent_at=now)
+        assert claim_summary_send("2026-04-16", now=now) is None
 
     def test_failed_claim_can_retry_and_is_not_a_sent_marker(self, tmp_data_dir: Path) -> None:
         now = datetime(2026, 4, 17, 0, 1, tzinfo=UTC)
-        assert claim_summary_send("2026-04-16", now=now) is True
-        mark_summary_send_failed("2026-04-16", failed_at=now, error="timeout")
-        assert claim_summary_send("2026-04-16", now=now) is True
+        claim_id = claim_summary_send("2026-04-16", now=now)
+        assert claim_id is not None
+        assert mark_summary_send_failed(
+            "2026-04-16",
+            claim_id=claim_id,
+            failed_at=now,
+            error="timeout",
+        )
+        assert claim_summary_send("2026-04-16", now=now) is not None
+
+    def test_stale_claim_cannot_overwrite_newer_sent_marker(self, tmp_data_dir: Path) -> None:
+        now = datetime(2026, 4, 17, 0, 1, tzinfo=UTC)
+        stale_claim = claim_summary_send("2026-04-16", now=now)
+        assert stale_claim is not None
+
+        reclaimed_claim = claim_summary_send(
+            "2026-04-16",
+            now=now + timedelta(hours=2),
+        )
+        assert reclaimed_claim is not None
+        assert mark_summary_sent(
+            "2026-04-16",
+            claim_id=reclaimed_claim,
+            sent_at=now,
+        )
+
+        assert not mark_summary_send_failed(
+            "2026-04-16",
+            claim_id=stale_claim,
+            failed_at=now,
+            error="late stale worker",
+        )
+        assert claim_summary_send("2026-04-16", now=now) is None
+
+    def test_concurrent_process_claims_have_one_winner(self, tmp_data_dir: Path) -> None:
+        ctx = multiprocessing.get_context("spawn")
+        barrier = ctx.Barrier(6)
+        queue = ctx.Queue()
+        processes = [
+            ctx.Process(
+                target=_claim_from_process,
+                args=(str(tmp_data_dir), barrier, queue),
+            )
+            for _ in range(6)
+        ]
+        for process in processes:
+            process.start()
+        for process in processes:
+            process.join(timeout=10)
+            assert process.exitcode == 0
+
+        winners = [queue.get(timeout=2) for _ in processes]
+        assert sum(claim_id is not None for claim_id in winners) == 1
 
 
 class TestArchiveOnWindowsLocale:
