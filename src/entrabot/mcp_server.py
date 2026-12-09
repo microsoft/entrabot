@@ -3369,7 +3369,8 @@ async def _run_daily_summary_internal(
                 mark_summary_sent,
             )
 
-            if not claim_summary_send(target_day):
+            claim_id = claim_summary_send(target_day)
+            if claim_id is None:
                 return {
                     "day": target_day,
                     "archive_path": str(archive_path),
@@ -3385,14 +3386,23 @@ async def _run_daily_summary_internal(
                 subject=f"Daily summary — {target_day}",
                 to=recipients,
             )
-        except Exception:
-            if scheduled:
-                from entrabot.tools.daily_summary import mark_summary_send_failed
+        except Exception as exc:
+            from entrabot.tools.daily_summary import PostSendAuditError
 
-                mark_summary_send_failed(target_day, error="Graph send failed")
+            if scheduled:
+                if isinstance(exc, PostSendAuditError):
+                    mark_summary_sent(target_day, claim_id=claim_id)
+                else:
+                    from entrabot.tools.daily_summary import mark_summary_send_failed
+
+                    mark_summary_send_failed(
+                        target_day,
+                        claim_id=claim_id,
+                        error="Graph send failed",
+                    )
             raise
         if scheduled:
-            mark_summary_sent(target_day)
+            mark_summary_sent(target_day, claim_id=claim_id)
         sent_to = recipients
         # Record the outbound summary in the log itself.
         _log_interaction_safe(

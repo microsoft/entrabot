@@ -23,6 +23,7 @@ from __future__ import annotations
 
 import json
 import logging
+import secrets
 from datetime import UTC, datetime, timedelta
 from html import escape
 from typing import TypedDict
@@ -35,6 +36,14 @@ GRAPH_SENDMAIL_URL = "https://graph.microsoft.com/v1.0/me/sendMail"
 PDT_OFFSET = timedelta(hours=7)  # UTC - 7 (DST-assumed; West Coast in April)
 
 CLAIM_LEASE_SECONDS = 60 * 60
+
+
+class PostSendAuditError(RuntimeError):
+    """Graph accepted the send, but the success audit could not be persisted."""
+
+    def __init__(self, cause: Exception) -> None:
+        super().__init__(f"Graph send accepted but success audit failed: {cause}")
+        self.cause = cause
 
 
 class SummaryBuckets(TypedDict):
@@ -217,13 +226,16 @@ async def send_summary_email(
         )
         raise
 
-    log_event(
-        action="send_daily_summary",
-        resource=recipients,
-        outcome="success",
-        metadata={"recipient_count": len(to)},
-        attribution_type="agent",
-    )
+    try:
+        log_event(
+            action="send_daily_summary",
+            resource=recipients,
+            outcome="success",
+            metadata={"recipient_count": len(to)},
+            attribution_type="agent",
+        )
+    except Exception as exc:
+        raise PostSendAuditError(exc) from exc
 
 
 # ---------------------------------------------------------------------------
@@ -260,65 +272,135 @@ def _send_claim_key(day: str) -> str:
     return f"summaries/{day}.send.json"
 
 
-def _claim_payload(status: str, now: datetime, *, error: str | None = None) -> str:
-    payload: dict[str, object] = {"status": status, "updated_at": now.isoformat()}
+def _claim_payload(
+    status: str,
+    now: datetime,
+    *,
+    claim_id: str,
+    error: str | None = None,
+) -> str:
+    payload: dict[str, object] = {
+        "status": status,
+        "updated_at": now.isoformat(),
+        "claim_id": claim_id,
+    }
     if error:
         payload["error"] = error[:200]
     return json.dumps(payload, sort_keys=True)
 
 
-def claim_summary_send(day: str, *, now: datetime | None = None) -> bool:
-    """Atomically claim a scheduled summary send for a UTC day."""
+def claim_summary_send(day: str, *, now: datetime | None = None) -> str | None:
+    """Atomically claim a scheduled summary send and return its ownership token."""
     now = now or datetime.now(UTC)
     backend = get_backend()
     key = _send_claim_key(day)
-    existing, etag = backend.read_text_with_etag(key)
-    if existing:
+    with backend.exclusive_key_lock(key):
+        existing, etag = backend.read_text_with_etag(key)
+        if existing:
+            try:
+                state = json.loads(existing)
+            except json.JSONDecodeError:
+                state = {}
+            if state.get("status") == "sent":
+                return None
+            if state.get("status") == "claimed":
+                try:
+                    claimed_at = datetime.fromisoformat(str(state["updated_at"]))
+                    if claimed_at.tzinfo is None:
+                        claimed_at = claimed_at.replace(tzinfo=UTC)
+                    age = (now.astimezone(UTC) - claimed_at.astimezone(UTC)).total_seconds()
+                    if age < CLAIM_LEASE_SECONDS:
+                        return None
+                except (KeyError, TypeError, ValueError):
+                    return None
+        claim_id = secrets.token_hex(16)
+        payload = _claim_payload("claimed", now, claim_id=claim_id)
+        try:
+            if existing is None:
+                backend.write_text(key, payload, if_absent=True)
+            else:
+                backend.write_text(key, payload, if_match=etag)
+            return claim_id
+        except Exception as exc:
+            from entrabot.storage.blob import ConcurrencyError
+
+            if isinstance(exc, ConcurrencyError):
+                return None
+            raise
+
+
+def mark_summary_sent(
+    day: str,
+    *,
+    claim_id: str,
+    sent_at: datetime | None = None,
+) -> bool:
+    """Transition a matching claim to sent; stale owners return False."""
+    backend = get_backend()
+    key = _send_claim_key(day)
+    with backend.exclusive_key_lock(key):
+        existing, etag = backend.read_text_with_etag(key)
+        if not existing:
+            return False
         try:
             state = json.loads(existing)
         except json.JSONDecodeError:
-            state = {}
-        if state.get("status") == "sent":
             return False
-        if state.get("status") == "claimed":
-            try:
-                claimed_at = datetime.fromisoformat(str(state["updated_at"]))
-                if claimed_at.tzinfo is None:
-                    claimed_at = claimed_at.replace(tzinfo=UTC)
-                age = (now.astimezone(UTC) - claimed_at.astimezone(UTC)).total_seconds()
-                if age < CLAIM_LEASE_SECONDS:
-                    return False
-            except (KeyError, TypeError, ValueError):
-                return False
-    payload = _claim_payload("claimed", now)
-    try:
-        if existing is None:
-            backend.write_text(key, payload, if_absent=True)
-        else:
+        if state.get("status") == "sent" and state.get("claim_id") == claim_id:
+            return True
+        if state.get("status") != "claimed" or state.get("claim_id") != claim_id:
+            return False
+        payload = _claim_payload(
+            "sent",
+            sent_at or datetime.now(UTC),
+            claim_id=claim_id,
+        )
+        try:
             backend.write_text(key, payload, if_match=etag)
-        return True
-    except Exception as exc:
-        from entrabot.storage.blob import ConcurrencyError
+            return True
+        except Exception as exc:
+            from entrabot.storage.blob import ConcurrencyError
 
-        if isinstance(exc, ConcurrencyError):
-            return False
-        raise
-
-
-def mark_summary_sent(day: str, *, sent_at: datetime | None = None) -> None:
-    get_backend().write_text(
-        _send_claim_key(day),
-        _claim_payload("sent", sent_at or datetime.now(UTC)),
-    )
+            if isinstance(exc, ConcurrencyError):
+                return False
+            raise
 
 
 def mark_summary_send_failed(
-    day: str, *, failed_at: datetime | None = None, error: str = "send failed"
-) -> None:
-    get_backend().write_text(
-        _send_claim_key(day),
-        _claim_payload("failed", failed_at or datetime.now(UTC), error=error),
-    )
+    day: str,
+    *,
+    claim_id: str,
+    failed_at: datetime | None = None,
+    error: str = "send failed",
+) -> bool:
+    """Transition only a matching claim to failed; stale owners return False."""
+    backend = get_backend()
+    key = _send_claim_key(day)
+    with backend.exclusive_key_lock(key):
+        existing, etag = backend.read_text_with_etag(key)
+        if not existing:
+            return False
+        try:
+            state = json.loads(existing)
+        except json.JSONDecodeError:
+            return False
+        if state.get("status") != "claimed" or state.get("claim_id") != claim_id:
+            return False
+        payload = _claim_payload(
+            "failed",
+            failed_at or datetime.now(UTC),
+            claim_id=claim_id,
+            error=error,
+        )
+        try:
+            backend.write_text(key, payload, if_match=etag)
+            return True
+        except Exception as exc:
+            from entrabot.storage.blob import ConcurrencyError
+
+            if isinstance(exc, ConcurrencyError):
+                return False
+            raise
 
 
 def next_run_at(*, now: datetime, hour_pdt: int = 17) -> datetime:
