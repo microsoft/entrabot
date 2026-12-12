@@ -34,7 +34,7 @@ logger = logging.getLogger("entrabot.tools.dispatch")
 # direction to fail. ``remove_`` is here for ``remove_teams_reaction``:
 # taking a reaction off a message changes what the chat sees.
 _WRITE_SHAPED_PREFIX_RE = re.compile(
-    r"^(send|reply|create|delete|upload|share|add_|remove_|resolve_)",
+    r"^(send|reply|create|delete|upload|share|unshare|add_|remove_|resolve_)",
 )
 
 

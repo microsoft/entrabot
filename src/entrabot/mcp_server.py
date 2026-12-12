@@ -7581,6 +7581,52 @@ async def share_file(
     )
 
 
+@mcp.tool()
+async def unshare_file(
+    drive_id: str,
+    item_id: str,
+    permission_id: str,
+    requester_email: str,
+    chat_id: str,
+) -> str:
+    """Revoke one known file share requested by a verified sponsor in the active Teams chat.
+
+    Use the permission_id returned by share_file for this drive and item. Derive
+    requester_email and chat_id from the initiating conversation. Never guess IDs.
+    A missing permission returns already_absent. Other grants remain unchanged.
+    """
+    from entrabot.tools.audit import log_event
+    from entrabot.tools.files import unshare_file as _unshare
+
+    try:
+        await _initialize()
+        # A deletion cannot carry a visible agent attribution in a human session.
+        if _identity and _identity.session.auth_mode == "delegated":
+            log_event(
+                action="files.unshare_file",
+                resource=f"{drive_id}:{item_id}",
+                outcome="denied",
+                metadata={"permission_id": permission_id, "reason": "delegated_session"},
+                attribution_type=_attribution_type(),
+            )
+            return json.dumps({"status": "denied", "error_type": "PermissionDenied"})
+        await _ensure_valid_token()
+        result = await _with_token_retry(
+            _unshare,
+            drive_id=drive_id,
+            item_id=item_id,
+            permission_id=permission_id,
+            requester_email=requester_email,
+            chat_id=chat_id,
+        )
+    except Exception:
+        return json.dumps({"status": "failed", "error_type": "UnshareFailed"})
+    payload = {"status": result.status}
+    if result.error_type:
+        payload["error_type"] = result.error_type
+    return json.dumps(payload)
+
+
 def main() -> None:
     """Entry point for ``entrabot-mcp`` console script."""
     import anyio
