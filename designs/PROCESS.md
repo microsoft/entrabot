@@ -1,42 +1,58 @@
 # From feature request to shipped change
 
-Humans and agents follow the same process. **Small fixes, routine documentation
-and refactors that preserve behavior** go straight through the normal
-[pull request workflow](../CONTRIBUTING.md). **New capabilities or changes to
-public contracts, trust boundaries, storage or architecture across components**
-need a short design and human approval before implementation. Judge by impact,
-not line count: correcting a tool description is routine; changing who can use
-the tool needs review.
+Humans and agents follow the same [PR workflow](../CONTRIBUTING.md).
+**Every substantive PR needs an issue. Only significant changes need a design.**
+Judge by impact, not line count.
+
+| Change | Tracking | Design review |
+|---|---|---|
+| Trivial: typo, formatting or a broken link with no change in meaning | No issue required | No |
+| Standalone: fix existing behavior, correct setup instructions or refactor without changing a contract | One Bug or Task | No |
+| Significant: new capability or change to a public contract, trust boundary, storage or cross-component architecture | Parent Feature with Task sub-issues | Human approval before implementation |
 
 For suspected vulnerabilities, follow [SECURITY.md](../SECURITY.md) instead of
 opening a public issue or design. Keep credentials, tenant details and private
 data out of examples and review evidence.
 
-## 1. Propose a significant change
+## 1. Track the work in GitHub Issues
 
-Find or open a [GitHub issue](https://github.com/microsoft/entrabot/issues).
-Describe who is affected, what happens today, the desired outcome and how to
-tell it works. Issues are the backlog: keep the implementation checklist there
-and link separate issues for deferred work. Do not copy the task list into a
-design, a `TODO` file or the public docs.
+Find or open the matching [issue](https://github.com/microsoft/entrabot/issues).
+Keep the backlog, implementation checklists and deferrals there, not in a
+design, `TODO` file or public docs. Use checkboxes only for steps within an
+issue, not for independently assignable work.
+
+**Proposed issue forms** (`.github/ISSUE_TEMPLATE/`):
+
+| Type | What to include |
+|---|---|
+| Bug | Impact, sanitized reproduction, expected vs. actual behavior and regression test |
+| Feature | Who needs it, problem, scope, owner and acceptance criteria including docs and verification |
+| Task | Owner (human or agent), scope, acceptance criteria and relevant links; identify standalone, design review or implementation work |
+
+For significant work, start with the Feature. Use **Create sub-issue** or
+**Add existing issue** to attach a design review Task. After approval, attach
+one Task per independently reviewable implementation slice. Assign each Task
+to a human or agent. Use GitHub's
+[native parent relationship](https://docs.github.com/en/issues/tracking-your-work-with-issues/using-issues/adding-sub-issues);
+mentioning the parent in text alone does not create it.
 
 Read the [repository rules and topic-specific references](../AGENTS.md),
 check current behavior and look for related issues, PRs and
 [architecture decision records (ADRs)](../engineering-history/decisions/README.md).
 If the scope is unclear, ask a maintainer before coding.
 
-## 2. Review one design per change
+## 2. Review one design per Feature
 
-Open a design PR with one short
-`designs/<issue-number>-<topic>.md` and a row in `designs/README.md`.
-Link the issue and design both ways. The index lists **only** designs under
+Open a design PR with one short `designs/<feature-number>-<topic>.md`
+and a row in `designs/README.md`. Use the parent number, not the Task number.
+Link the Feature and design both ways. The index lists **only** designs under
 review, approved or being built. Keep each row current: link the design,
 issue and relevant PRs, name the owner, give the state and identify the next
 decision. Update the row and design together at each transition.
 
 ```markdown
 # <Change>
-Issue: <link> | Owner: <name> | State: Under review
+Feature: <link> | Design Task: <link> | Owner: <name> | State: Under review
 Approval: Pending (replace with human approver, date and decision link)
 
 ## Problem and scope
@@ -54,14 +70,15 @@ Which observable outcomes, including failures and denied actions, prove it works
 ```
 
 Wait for a human maintainer to explicitly approve the design in the PR or
-issue. Then mark it **Approved**, record who approved which revision and link
-the decision from the design and issue. Agents cannot approve designs.
+design Task. Mark it **Approved**, record who approved which revision and link
+the decision from the design and Task. Agents cannot approve designs.
 Silence and passing checks are not approval. Return material changes to review.
+Completing design review closes only the design Task, never the Feature.
 
 ## 3. Build and verify in slices
 
-Mark the design **Being built** when work starts. Link each focused PR to the
-issue. Write a failing test first, implement the smallest useful change, then
+Mark an approved design **Being built** when implementation starts. For each
+code change, write a failing test first, implement the smallest useful slice, then
 run `pytest -v --tb=short && ruff check .` before each commit. Follow the
 additional checks in [AGENTS.md](../AGENTS.md). Resolve review findings and
 wait for required checks before merging. Design approval is not code approval.
@@ -73,17 +90,46 @@ for changelog and [verification evidence](../docs/project/verification.md).
 Keep [project status](../docs/project/status.md) and issues in sync when work
 changes stage or a limitation surfaces.
 
-## 4. Close out without losing the reasons
+## 4. Link each PR to the work it delivers
 
-Record the outcome and evidence in the issue. For enduring architectural
-choices, add `engineering-history/decisions/NNN-short-name.md` and update
+**Proposed PR template** (`.github/pull_request_template.md`): state what
+changed and why, the issue or trivial-edit rationale, parent and design
+approval if applicable, dependencies, acceptance evidence, documentation
+updates and remaining risks. For example, a hypothetical PR to `main`:
+
+```text
+Add CSV export so operators can compare status reports across machines.
+Closes #242
+Refs #240
+
+Tests passed for column order and empty reports. The operator guide is
+tracked separately in #243.
+```
+
+Here `#242` is the completed export Task; `#240` is the Feature, which also
+needs documentation and verification. Use `Closes` only for a finished Task
+or standalone issue on a PR targeting the default branch (`main`). Use `Refs`
+for parents and partial work. Do not link them through **Development** or put
+closing keywords in commits: either can close work prematurely.
+
+For stacked PRs, record the Task, parent, base and dependent PR links in each
+description. [GitHub ignores closing keywords on non-default targets](https://docs.github.com/en/issues/tracking-your-work-with-issues/using-issues/linking-a-pull-request-to-an-issue).
+Use `Refs` until the PR targeting `main` can close each completed Task.
+
+## 5. Close out without losing the reasons
+
+Close the parent Feature only after all its acceptance criteria are met,
+including documentation and verification. Record the evidence on the Feature.
+
+For enduring architectural choices, add
+`engineering-history/decisions/NNN-short-name.md` and update
 the ADR index with a link, status and one-line reason.
 Include context, date, deciders, decision, alternatives, consequences and
 links. Never reuse reserved numbers. Keep superseded ADRs and link both ways.
 
 When work ships or stops, link the last design revision by commit from the
-issue, then remove the temporary design and index row together. Close completed
-work. For paused or unbuilt changes, record why, what remains and when to
+Feature, then remove the temporary design and index row together.
+For paused or unbuilt changes, record why, what remains and when to
 reconsider. Link duplicates and superseded proposals to their successors.
 Keep deferred work in issues, not in the active index.
 
