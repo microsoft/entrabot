@@ -4,7 +4,7 @@
 
 **Last updated:** 2026-04-15
 **Audience:** entrabot architecture + implementation team
-**Related:** [`SPEC-dual-track-agent-identity.md`](../architecture/SPEC-dual-track-agent-identity.md), [`entra-agent-users.md`](./entra-agent-users.md), [`msal-entra-agent-ids.md`](./msal-entra-agent-ids.md)
+**Related:** [Dual-track identity](../specs/SPEC-dual-track-agent-identity.md), [Agent Users](../../docs/platform-docs/entra-agent-users.md), [delegated authentication](../../docs/platform-docs/delegated-auth.md)
 
 ---
 

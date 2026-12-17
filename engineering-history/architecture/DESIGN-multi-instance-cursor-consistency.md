@@ -7,9 +7,9 @@
 > existing process singleton (`src/entrabot/singleton.py`); orphan cleanup is
 > tracked separately. Problem confirmed in production 2026-07-02.
 > **Owner:** unassigned (handed off for implementation).
-> **Related:** ADR-005 (cloud-hosted memory), `docs/decisions/005-cloud-hosted-memory.md`;
-> TODOS.md → "MCP server orphans when Claude Code exits" (P1) and
-> "Tenant-scoped runtime state for true multi-user support" (P3).
+> **Related:** [ADR-005](../decisions/005-cloud-hosted-memory.md).
+> References below to `TODOS.md` describe the retired backlog. See
+> [GitHub issues](https://github.com/microsoft/entrabot/issues) for current tracking.
 
 ## TL;DR
 

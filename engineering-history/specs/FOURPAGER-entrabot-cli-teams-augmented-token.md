@@ -1,6 +1,7 @@
 # Augmenting Delegated Tokens for AI Agent Identity in Teams
 
-> **HISTORICAL — Apr 2026 proposal; work landed in subsequent PRs. Kept for design rationale. See [Engineering Status](../project/status.md) for current state.**
+> **Historical platform proposal.** The proposed claims and Teams rendering
+> are not a description of [Entrabot's authentication paths](../../docs/architecture/identity-and-token-flow.md).
 
 **A four-page proposal**
 **From:** the user (Identity), with input from the Identity Division agent-identity engineering team

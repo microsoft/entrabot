@@ -21,13 +21,15 @@ Keep the backlog, implementation checklists and deferrals there, not in a
 design, `TODO` file or public docs. Use checkboxes only for steps within an
 issue, not for independently assignable work.
 
-**Proposed issue forms** (`.github/ISSUE_TEMPLATE/`):
+Choose an [issue form](https://github.com/microsoft/entrabot/issues/new/choose).
+The forms set the issue type. If you create an issue another way, check
+**Type** and **Assignees** in GitHub or ask a maintainer to set them.
 
 | Type | What to include |
 |---|---|
-| Bug | Impact, sanitized reproduction, expected vs. actual behavior and regression test |
-| Feature | Who needs it, problem, scope, owner and acceptance criteria including docs and verification |
-| Task | Owner (human or agent), scope, acceptance criteria and relevant links; identify standalone, design review or implementation work |
+| [Bug](../.github/ISSUE_TEMPLATE/bug.yml) | Impact, sanitized reproduction, expected vs. actual behavior and regression check |
+| [Feature](../.github/ISSUE_TEMPLATE/feature.yml) | Who needs it, problem, scope, owner and acceptance criteria including docs and verification |
+| [Task](../.github/ISSUE_TEMPLATE/task.yml) | Owner (human or agent), scope, acceptance criteria and relevant links; identify standalone, design review or implementation work |
 
 For significant work, start with the Feature. Use **Create sub-issue** or
 **Add existing issue** to attach a design review Task. After approval, attach
@@ -44,7 +46,7 @@ If the scope is unclear, ask a maintainer before coding.
 ## 2. Review one design per Feature
 
 Open a design PR with one short `designs/<feature-number>-<topic>.md`
-and a row in `designs/README.md`. Use the parent number, not the Task number.
+and a row in the [active index](README.md). Use the parent number, not the Task number.
 Link the Feature and design both ways. The index lists **only** designs under
 review, approved or being built. Keep each row current: link the design,
 issue and relevant PRs, name the owner, give the state and identify the next
@@ -92,7 +94,7 @@ changes stage or a limitation surfaces.
 
 ## 4. Link each PR to the work it delivers
 
-**Proposed PR template** (`.github/pull_request_template.md`): state what
+In the [PR template](../.github/pull_request_template.md), state what
 changed and why, the issue or trivial-edit rationale, parent and design
 approval if applicable, dependencies, acceptance evidence, documentation
 updates and remaining risks. For example, a hypothetical PR to `main`:

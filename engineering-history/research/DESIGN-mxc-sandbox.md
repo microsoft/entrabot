@@ -3,7 +3,11 @@
 **Date:** 2026-06-08
 **Status:** Planned (engineer review + outside-voice review complete; hardened). Phase 1 approved to build; Phase 2 stubbed + documented. `run_code` is operator-opt-in and **off by default**.
 **Author:** plan-eng-review (engineer review)
-**Research input:** `docs/platform-learnings/mxc-windows-sandbox.md`
+**Research input:** [MXC platform research](mxc-windows-sandbox.md)
+
+> **Branch-specific plan.** The review and tasks here concern the opt-in
+> tool in [#86](https://github.com/microsoft/entrabot/pull/86), not the
+> [containment launcher](../../docs/guides/containment.md) on `main`.
 **Supersedes:** the `AppContainer sandbox production implementation` item in `TODOS.md` (the prior CEO-review premise "sandbox co-equal with identity"). MXC's `processcontainer` backend *is* AppContainer/BaseContainer — cross-platform and MS-maintained.
 
 ---

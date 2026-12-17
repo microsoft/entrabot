@@ -1,13 +1,15 @@
 # SPEC: Dual-Track Agent Identity — OBO Lightweight + Agent User Governed
 
-> **HISTORICAL — Apr 2026 draft synthesized into shipped implementation (three auth modes: `agent_user` / `delegated` / `bot`). Kept for design rationale. See [Engineering Status](../project/status.md).**
+> **Historical alternatives.** The decorated-token proposal is not the
+> [current delegated flow](../../docs/platform-docs/delegated-auth.md).
+> [ADR-006](../decisions/006-remove-bot-gateway-mode.md) retired the bot mode.
 
 **Date:** 2026-04-08 (updated 2026-04-09 with late-night session additions)
 **Status:** Draft — synthesized from group chat debate, not yet reviewed
 **Driver:** Identity architect's litmus test framework + convergence between identity, security, and PM stakeholders
 **Participants:** Identity architect, identity PM, partner PM, security architect, identity governance architect, PM leadership, agent runtime team, the user
 **Context:** Teams group chat debate ~19:30-22:20 UTC on 2026-04-08, continued 03:47-04:23 UTC on 2026-04-09
-**Build-time Plan:** `docs/architecture/NEXT-WhatsApp-lightweight-teams-chat.md` (progressive identity: human delegated token → background Agent User provision → seamless swap)
+**Build-time plan:** [Lightweight Teams chat](https://github.com/microsoft/entrabot/blob/126eced995c6d372da2fa2967bf06a07a1f2ef3c/engineering-history/plans/NEXT-WhatsApp-lightweight-teams-chat.md) (progressive identity: human delegated token → background Agent User provision → seamless swap)
 
 ---
 
@@ -161,7 +163,7 @@ The project owner's pitch to substrate: **"A company-wide fast REPL maker for AI
 
 The progressive model (Track 1 → Track 2) is still the right build-time bridge. But the long-term architecture may be:
 
-1. **Short-term (BUILD/May):** Multi-tenant app + human delegated token + background Agent User provision. Unchanged from `NEXT-WhatsApp-lightweight-teams-chat.md`.
+1. **Short-term (BUILD/May):** Multi-tenant app + human delegated token + background Agent User provision. Unchanged from the build-time plan linked above.
 2. **Medium-term:** Faster Agent User provisioning (seconds not minutes) via the partner PM's service + substrate fast-path.
 3. **Long-term:** Agent identities in IC3 via Teams federation. No directory objects for chat-only scenarios. FMIs for workload identity.
 
@@ -198,7 +200,7 @@ This changes nothing about what we should build for BUILD. The bridge plan stand
 
 - **EntraBot (project owner + agent runtime team):** Currently implements Track 2 (Agent User) end-to-end. Working today with Teams identity, @mentions, cross-tenant federation, multi-chat. Proves Agent User viability.
 - **Coclaw (agent runtime team):** Agent in sandbox, does coding directly. Complementary to identity layer.
-- **Multi-tenant lightweight chat spec:** `docs/architecture/NEXT-WhatsApp-lightweight-teams-chat.md` — implements the progressive model (start with delegated token, background-provision Agent User).
+- **Multi-tenant lightweight chat spec:** the build-time plan linked above proposed starting with a delegated token and background-provisioning the Agent User.
 - **Actor-attribution working group:** Designing the OBO + actor attribution model — non-directory FMI/SPIFFE-like actor identity.
 - **Partner PM's provisioning service:** Reduces Track 2 setup — no admin permissions needed for Agent User creation.
 

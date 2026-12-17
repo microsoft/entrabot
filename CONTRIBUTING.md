@@ -18,6 +18,15 @@ instructions when prompted.
 
 ## Development workflow
 
+Follow the [contributor workflow](designs/PROCESS.md) and check the
+[active designs](designs/README.md). Every substantive PR needs a
+[GitHub issue](https://github.com/microsoft/entrabot/issues/new/choose).
+Trivial edits such as typos are exempt. A standalone fix or documentation
+change needs one Bug or Task, not a design. Significant changes need a
+parent Feature, a design review Task and explicit human approval before
+implementation. Track each implementation slice as a Task sub-issue.
+For suspected vulnerabilities use [private reporting](SECURITY.md) instead.
+
 1. Fork the repository and create a topic branch.
 2. Keep changes focused and avoid committing generated build output, local
    deployment state, credentials, or environment-specific identifiers

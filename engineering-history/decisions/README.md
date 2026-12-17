@@ -1,13 +1,18 @@
 # Architecture Decision Records
 
-Every significant architectural choice in this project is recorded here as a numbered ADR. Newer decisions supersede older ones when a header row says so; the superseded file is kept for history.
+Record durable choices here, not implementation checklists. Follow the
+[contributor workflow](../../designs/PROCESS.md). Link each new record below
+with its status and rationale. Keep superseded records and link both directions.
 
 | # | Decision | Status | Summary |
 |---|----------|--------|---------|
-| 001 | Use OBO flows for device-local agent identity | **Superseded by 002** | Original approach — agents authenticate via human device-code → OBO exchange |
-| 002 | Agent User over OBO | **Accepted** | Agents authenticate autonomously via three-hop Agent User flow — no human in the loop |
-| 003 | Certificate auth over client secrets | **Accepted** | Blueprint signs a JWT assertion with a private key stored in the OS keystore; no secrets on disk (ADR-003) |
-| 005 | Cloud-hosted memory via Azure Blob Storage | **Accepted — Phases 1, 2, 5, 6a shipped** | Operational memory (interaction log, daily summaries, watched chats, email cursor) routes through a `MemoryBackend` protocol with `LocalBackend` and `BlobBackend` implementations. Blob is opt-in via `setup.sh --use-cloud-memory`. Remaining phases: 3 (interaction-log migration to ETag-concurrent writes), 4 (email cursor + watched chats migration), 6b (end-to-end persona continuity test), 7 (governance + retention) — see `005-cloud-hosted-memory.md` for the full phase plan. |
-| 006 | Remove the Teams Bot Gateway auth mode | **Accepted — shipped** | The `bot` mode and `src/entrabot/bot/` are deleted. Bot mode bypassed Agent Identity (off-thesis) and was superseded by Microsoft Agent 365's managed AI teammate. `ENTRABOT_MODE=bot` now fails loud via `RemovedModeError`. Two modes remain: `agent_user` and `delegated`. |
+| [001](001-obo-flows-for-device-agents.md) | On-behalf-of exchange | Superseded by 002 | Link agent actions to a consenting human. |
+| [002](002-agent-user-over-obo.md) | Agent User over OBO | Accepted | Support autonomous sign-in under the agent's own identity. |
+| [003](003-certificate-auth-over-client-secrets.md) | Certificate authentication | Accepted | Avoid plaintext Blueprint secrets on disk. |
+| [005](005-cloud-hosted-memory.md) | Optional Azure Blob storage | Accepted | Share operational state across machines. See [current storage behavior](../../docs/architecture/storage-and-memory.md), not the original phase estimates. |
+| [006](006-remove-bot-gateway-mode.md) | Remove Teams Bot Gateway | Accepted | Remove a path that bypassed Agent Identity, refusing obsolete `bot` configurations rather than silently changing identity. |
 
 > **Note on numbering.** ADR 004 was reserved during planning but never landed as a separate decision — its scope was folded into ADR 005 Phase 5. The number is kept out of circulation to avoid confusion.
+
+007 appears in [an unmerged proposal](https://github.com/microsoft/entrabot/pull/86),
+not as an accepted record on `main`. Avoid that number while unresolved.

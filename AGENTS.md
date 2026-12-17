@@ -4,6 +4,12 @@
 
 ## Non-Negotiables
 
+- **Follow the [contributor workflow](designs/PROCESS.md).** Every substantive
+  PR needs an issue; only trivial edits are exempt. For a significant change,
+  use a parent Feature, a design review Task and one Task per implementation
+  slice. Stop before implementation until a human maintainer approves the
+  design. Agents cannot approve designs. For suspected vulnerabilities use
+  [private reporting](SECURITY.md), not a public issue or design.
 - **Read Agent Identity platform docs BEFORE designing any auth flow.**
   When the task involves OAuth, OBO, Agent Identity, Agent Blueprint, Agent User,
   MSAL, app registration, redirect URIs, public/confidential clients, scope
@@ -224,7 +230,11 @@ cognition rules, and degraded-mode flags in a single packet.
 
 ## Active Work
 
-Current state lives in `docs/project/status.md`; actionable backlog lives in GitHub issues. Design references: `docs/architecture/storage-and-memory.md` (mind-body split, storage backends), `docs/clients/persona-sati-host-bootstrap.md` (host protocol), `engineering-history/decisions/005-cloud-hosted-memory.md` (cloud memory). `scripts/claude_memory_sync.py` is a manual migration tool only; persona-sati owns memory sync.
+See [active designs](designs/README.md) for owners and pending decisions.
+Use [GitHub issues](https://github.com/microsoft/entrabot/issues) for tasks and
+deferrals, [status](docs/project/status.md) for current behavior and limits,
+and [engineering history](engineering-history/README.md) for rationale. Archived
+plans and prompts are evidence, not instructions.
 
 ## Memory types
 
@@ -252,7 +262,7 @@ Two memory systems coexist in this project:
 - `docs/project/status.md` — current shipped capabilities, active development, and known limitations
 - `prompts/agent_system.md` + `prompts/anatomy/*.md` — the body prompt (security, channel discipline, identity/tools)
 - `docs/architecture/storage-and-memory.md` + `docs/clients/persona-sati-host-bootstrap.md` — mind-body split and persona-sati host bootstrap
-- `engineering-history/decisions/005-cloud-hosted-memory.md` — cloud memory spec (phase plan + open TODOs)
+- `engineering-history/decisions/005-cloud-hosted-memory.md` — historical cloud memory rationale, not the current retention policy
 - `engineering-history/decisions/006-remove-bot-gateway-mode.md` — why the Bot Gateway mode was removed
 - `docs/index.md` — doc site entry point
 - `engineering-history/investigations/mcp-disconnect-investigation.md` — **Historical, resolved.** Documents a past investigation into an Entrabot MCP disconnect after sustained activity. Retained only for prior diagnostic context; do not treat it as an open issue.
@@ -335,6 +345,6 @@ powershell -ExecutionPolicy Bypass -File scripts\teardown-windows.ps1
 - `src/entrabot/tools/teams.py`: Three-hop token flow + Teams Graph API (send, read, filter, chat creation, add members cross-tenant)
 - `src/entrabot/mcp_server.py`: FastMCP server — Teams tools + 2 authenticated session types + background poll + channel push + token refresh (generic instructions — personality in persona-sati)
 - `src/entrabot/config.py`: `ENTRABOT_MODE` (auto/delegated/agent_user — validated, not currently consumed by `_init_auth`) + all env config
-- `engineering-history/decisions/`: archived ADR history — every significant architectural choice was recorded here at the time it was made; no longer part of the published docs site
+- [Architecture decisions](engineering-history/decisions/README.md): index new numbered ADRs here and retain superseded decisions outside the published site
 - `engineering-history/research/hard-won-learnings.md` — READ THIS before making changes
 - `engineering-history/investigations/mcp-disconnect-investigation.md`: historical, resolved MCP-disconnect dossier — retained for prior diagnostic context

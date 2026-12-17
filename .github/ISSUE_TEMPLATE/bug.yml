@@ -1,0 +1,37 @@
+name: Bug report
+description: Report a problem with existing behavior.
+type: Bug
+body:
+  - type: markdown
+    attributes:
+      value: |
+        For suspected vulnerabilities, use [private security reporting](https://github.com/microsoft/entrabot/blob/main/SECURITY.md) instead.
+        Omit credentials, tokens, tenant or account identifiers and private content.
+  - type: textarea
+    id: impact
+    attributes:
+      label: Impact
+      description: Who is affected and what can they no longer do?
+    validations:
+      required: true
+  - type: textarea
+    id: reproduction
+    attributes:
+      label: Reproduction
+      description: Give the version, OS, host and smallest sanitized example, or what you know if it is intermittent.
+    validations:
+      required: true
+  - type: textarea
+    id: behavior
+    attributes:
+      label: Expected and actual behavior
+      description: What should happen, and what happened instead?
+    validations:
+      required: true
+  - type: textarea
+    id: regression
+    attributes:
+      label: Regression check
+      description: How can we tell the fix works? A scenario is enough.
+    validations:
+      required: true

@@ -2,7 +2,7 @@
 
 **Date:** 2026-04-18
 **Author:** the user, EntraBot Agent
-**Status:** Shipped (v1, PRs #14 and #15). This document describes the design as implemented; the body-first prompt architecture is live and persona-sati MCP wiring is consumed at boot.
+**Status:** Historical v1 design ([mind/body split](https://github.com/microsoft/entrabot/commit/e91fc719708d3446c72160f7a68d1e96ed154718)). See the [host protocol](../../docs/clients/persona-sati-host-bootstrap.md) and [storage architecture](../../docs/architecture/storage-and-memory.md) for current bootstrap and memory ownership.
 **Implements:** Separation of mind (persona-sati) from body (entrabot Teams MCP)
 
 ---

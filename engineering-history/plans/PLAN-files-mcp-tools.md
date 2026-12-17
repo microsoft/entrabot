@@ -1,10 +1,14 @@
 # PLAN: SharePoint / Files / Excel MCP Tools (V1)
 
+> **Historical snapshot.** Upload, share, text authoring and bounded Excel
+> reads landed after this plan. See [current tools](../../docs/reference/mcp-tools.md)
+> and [tracking issues](../README.md) before interpreting the deferred list.
+
 > **Status:** PR1 IMPLEMENTED 2026-04-30 on `feat/files-graph-api`. 4 tools (resolve_file_url, list_recent_files, read_file, add_file_comment) + eval scaffold + 50 unit tests + 5 eval traces all passing on `pytest -m eval`. Tenant consent grant extended to include `Files.Read.All Sites.Read.All Sites.ReadWrite.All` (idempotent PATCH path covers existing tenants on next setup.sh run). PR2 (author/upload/share) and PR3 (Excel reads) deferred to follow-up sessions.
 > **Branch:** `feat/files-graph-api`
 > **Author:** office-hours session 2026-04-30, locked by CEO review 2026-04-30, eng review 2026-04-30, PR1 shipped 2026-04-30
-> **Companion (research):** [`docs/platform-learnings/files-graph-api.md`](../platform-learnings/files-graph-api.md)
-> **Companion (deferred Office authoring):** [`docs/architecture/PLAN-files-llm-authoring-v2.md`](./PLAN-files-llm-authoring-v2.md)
+> **Companion (research):** [Files Graph API](../../docs/platform-docs/files-graph-api.md)
+> **Companion (deferred Office authoring):** [V2 proposal](PLAN-files-llm-authoring-v2.md)
 > **Approach:** narrow MCP tools, two scenarios, markdown-only V1 authoring, sponsor-only sharing, configurable site denylist
 
 ## Why
