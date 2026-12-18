@@ -642,11 +642,19 @@ class TestScheduledSummaryClaims:
         ]
         for process in processes:
             process.start()
-        for process in processes:
-            process.join(timeout=10)
-            assert process.exitcode == 0
+        try:
+            for process in processes:
+                # The wait only bounds a hang. Six interpreters starting at once need
+                # more than a few seconds on a busy Windows machine.
+                process.join(timeout=120)
+                assert process.exitcode == 0
+            winners = [queue.get(timeout=2) for _ in processes]
+        finally:
+            for process in processes:
+                if process.is_alive():
+                    process.kill()
+                    process.join()
 
-        winners = [queue.get(timeout=2) for _ in processes]
         assert sum(claim_id is not None for claim_id in winners) == 1
 
 
