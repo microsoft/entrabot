@@ -1,9 +1,10 @@
 # Headless and cloud operation: assessment and a first slice
 
-> **State:** Under review
-> Proposed in [#161](https://github.com/microsoft/entrabot/pull/161). There is no Feature or design Task yet and no human decision. A PR, open or merged, is not approval.
+> **State:** Approved
+> Feature: [#198](https://github.com/microsoft/entrabot/issues/198) | Design Task: [#199](https://github.com/microsoft/entrabot/issues/199) | Owner: brandwe
+> Approval: brandwe, 2026-12-18, [decision](https://github.com/microsoft/entrabot/issues/199#issuecomment-7852039023). Implementation has not started.
 
-**Status:** proposal, for the owner to decide. Nothing here is implemented.
+**Status when written:** proposal, for the owner to decide. Nothing here is implemented.
 **Date:** 2026-11-14. Assessed on `ws4/headless-design` (which carries PR #122's harness,
 merged onto `main`, plus workstreams 1 and 3).
 
@@ -111,3 +112,20 @@ Out of the first slice: multiple agents per process, the TUI, a second agent SDK
 - Whether the harness's own Teams tools are replaced by the body's, or keep their own path and
   call the body's policy modules.
 - Coordination with the PR #122 authors on all of the above, since it builds on their code.
+
+## Decision
+
+Decided by brandwe on 2026-12-18, on this document as it stood at commit `b1d6482` in
+[#161](https://github.com/microsoft/entrabot/pull/161). The record is in the [design Task](https://github.com/microsoft/entrabot/issues/199#issuecomment-7852039023).
+
+- **Runtime:** the Copilot SDK. A second agent SDK is considered only after the first slice
+  runs.
+- **Production Blueprint credential:** a managed identity as the Blueprint's federated
+  credential. The certificate path stays for desktops.
+- **Teams tools:** the harness keeps its own Teams tools and calls the body's recipient-policy
+  and audit modules from them.
+- **Coordination with the authors of PR #122:** not decided here. It is still to do, before
+  implementation starts.
+
+The approval is of this design, not of any code. Implementation needs its own Tasks under
+[#198](https://github.com/microsoft/entrabot/issues/198).
