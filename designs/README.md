@@ -20,11 +20,13 @@ Under review, approved or being built. An open PR is not approval.
 
 | Design | State | Tracking | Owner | Next decision |
 |---|---|---|---|---|
+| [Foundry Autopilot identity proof](200-foundry-autopilot.md) | Under review | Feature [#200](https://github.com/microsoft/entrabot/issues/200), design Task [#201](https://github.com/microsoft/entrabot/issues/201) | brandwe | Decide whether to pursue a single-hire proof after the first headless slice runs. Any earlier SDK exception needs an explicit human decision. |
 | [Headless and cloud operation](198-headless-cloud-runtime.md) | Approved | Feature [#198](https://github.com/microsoft/entrabot/issues/198), design Task [#199](https://github.com/microsoft/entrabot/issues/199), PR [#161](https://github.com/microsoft/entrabot/pull/161) | brandwe | Consult the authors of PR #122, then open implementation Tasks under #198. |
 | [MXC execution containers](DESIGN-mxc-sandbox.md) | Being built | Feature [#84](https://github.com/microsoft/entrabot/issues/84); tasks [#92](https://github.com/microsoft/entrabot/issues/92), [#93](https://github.com/microsoft/entrabot/issues/93), [#94](https://github.com/microsoft/entrabot/issues/94); implementation [#86](https://github.com/microsoft/entrabot/pull/86) | Unassigned (PR author: @brandwe) | Continue or withdraw. #86 has not changed since 2026-07-10 and conflicts with `main`. Its approval predates the workflow. |
 
-Both predate the workflow. Confirm ownership, link the missing Feature and
-Task issues and record a human decision before continuing implementation.
+The headless and MXC designs predate the workflow. Confirm ownership, link
+any missing issues and record any outstanding human decisions before continuing
+implementation.
 
 ## Proposed, not yet reviewed
 
