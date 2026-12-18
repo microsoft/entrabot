@@ -40,7 +40,9 @@ python scripts/show_agent_status.py --help
 - `--json` — print the full snapshot (state, platform info, storage
   config, sponsors, licenses, permission grants, key credentials, and
   health checks) as a single JSON object instead of the formatted text
-  report.
+  report. The health checks include "Server containment": pass when the
+  running MCP server is contained (and by what), warn when it runs
+  uncontained, skip when no server is running.
 - `--health-only` — print only the pass/fail/warn/skip health checks,
   skipping the detailed sections. Always returns a non-zero exit code if
   any check fails, regardless of `--strict`.
@@ -81,6 +83,9 @@ No positional arguments.
   `state.BLUEPRINT_CERT_THUMBPRINT`, `key_credentials[].computedThumbprint` and
   `key_credentials[].customKeyIdentifier`. A reader that needs the full values
   passes `--full-thumbprints`.
+- Starts the health checks with **Entrabot version**: the installed package's
+  version, a pass on that version's release tag, and a warning (never a failure)
+  when the folder is not on a release tag. `--json` has it as `version`.
 - Reads setup's record of older setup keys (`PROVISIONER_CERT_REVOKE_PENDING`
   and `PROVISIONER_CERT_REVOKE_PENDING_EXPIRES`) for the **Older setup keys**
   health check, on every platform (Windows setup writes the record). It warns

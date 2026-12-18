@@ -521,3 +521,21 @@ def test_windows_holder_pid_write_failure_releases_the_lock(
 
     fds.assert_nothing_left_open()
     assert fake_windows.held == {}, "the byte-range lock outlived the failed attempt"
+
+
+def test_run_or_exit_names_a_lock_that_cannot_be_opened(
+    lock_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """A folder where the lock file belongs (a contained server can put one there) stops
+    the start with a message that names it, not a traceback."""
+    from entrabot.singleton import run_or_exit_if_held
+
+    lock_path.parent.mkdir(parents=True, exist_ok=True)
+    lock_path.mkdir()
+
+    with pytest.raises(SystemExit) as excinfo:
+        run_or_exit_if_held(lock_path)
+
+    assert excinfo.value.code == 2
+    err = capsys.readouterr().err
+    assert "[entrabot]" in err and str(lock_path) in err

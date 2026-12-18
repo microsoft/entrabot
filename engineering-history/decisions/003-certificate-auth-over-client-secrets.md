@@ -108,7 +108,7 @@ The original ADR was written against the Mac/Linux baseline where the
 private key is stored as a PEM blob in ``keyring`` and JWT signing
 runs through ``cryptography.load_pem_private_key``. The Windows port
 (``feat/windows-port`` branch, see
-``docs/architecture/PLAN-windows-port.md``) materially diverges — the
+[original Windows plan](../../designs/PLAN-windows-port.md)) materially diverges — the
 ADR's spirit holds, but the mechanics are now per-platform:
 
 | Aspect | Mac / Linux | Windows |

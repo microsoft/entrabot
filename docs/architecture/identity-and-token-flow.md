@@ -37,6 +37,10 @@ The resulting token carries `idtyp=user` and the Agent User's object ID (`oid`).
 
 The storage token is cached in-process, keyed by tenant, Agent Identity, and Agent User, and reused until 5 minutes before its `exp` claim (55 minutes if `exp` can't be read). A lock is held across the exchange, so concurrent cold callers — such as boot-time cursor rehydration — share one three-hop exchange, and failed exchanges are not cached. `BlobStore` takes an `on_unauthorized` hook that receives the rejected token: on a 401 the backend calls `invalidate_agent_user_storage_token(rejected_token=...)`, which evicts the cache entry only if it still holds that token (so a late 401 can't discard a replacement other requests are already using), and retries the request once with a fresh token; a second 401 raises `TokenExpiredError`.
 
+### Other APIs
+
+The same function gives a token for any API that accepts Entra access tokens, with Hop 3's `scope` set to that API (`api://<its application ID>/.default`) once an administrator has granted the agent its scope. See [Calling other APIs as the agent](../guides/other-apis.md).
+
 ### Two-hop Agent Identity flow (sponsor reads)
 
 `acquire_agent_identity_token()` stops after Hop 2 — no `user_fic` grant, no Agent User involved. It's an app-only token for the Agent Identity itself, used by `entrabot.identity.sponsors` to read the Agent Identity's `/sponsors` Graph relationship, which requires app-only auth (the Agent User's delegated token cannot read it).
@@ -63,7 +67,7 @@ This makes a failure in the chain immediately attributable to a specific hop rat
 
 Two independent mechanisms in `mcp_server.py` keep the active token usable without a per-call round trip to Entra:
 
-- **Eager refresh** — `_ensure_valid_token()` refreshes whenever the cached token is older than 55 minutes (`TOKEN_REFRESH_THRESHOLD`, a 5-minute buffer on the 60-minute Entra expiry). Dispatches to the three-hop flow in Agent User mode, or an MSAL silent refresh in delegated mode.
+- **Eager refresh** — `_ensure_valid_token()` refreshes whenever the cached token is older than `ENTRABOT_TOKEN_MAX_AGE_SECONDS` (default 600; at most 3300, `TOKEN_REFRESH_THRESHOLD`). Asking again every ten minutes is what bounds how long a disabled agent keeps acting, since continuous access evaluation is not requested (see [Security Boundaries](security-boundaries.md#token-lifetime-and-revocation)). Dispatches to the three-hop flow in Agent User mode, or an MSAL silent refresh in delegated mode.
 - **Lazy retry** — `_with_token_retry()` wraps Graph calls; on `TokenExpiredError` it clears the cached expiry, forces one refresh via `_ensure_valid_token()`, and retries the call exactly once.
 
 ## Delegated mode

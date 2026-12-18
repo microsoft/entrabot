@@ -4,7 +4,7 @@ Entrabot requires:
 
 - A Microsoft 365 development tenant where you can create app registrations and grant admin consent
 - A license that includes Teams and Outlook (E3 or E5 dev tenant licenses work)
-- On macOS and Linux: Python 3.12 or newer, and a key store for the agent's sign-in key (the login keychain on a Mac; a Secret Service keyring such as GNOME Keyring or KWallet on Linux)
+- On macOS and Linux: Python 3.12 or newer, and a key store for the agent's sign-in key (the login keychain on a Mac; a Secret Service keyring such as GNOME Keyring or KWallet on Linux). On Linux, also bubblewrap (`bwrap`) so the MCP server runs contained; without it the server runs uncontained and says so. macOS has its sandbox (`sandbox-exec`) built in
 
 You do not need the Azure CLI, an `az login`, or Git first: setup offers to install a private Azure CLI, signs you in itself, and works from a downloaded ZIP of the repository.
 
@@ -13,11 +13,13 @@ On Windows you install nothing first. Skip this page and go to [Windows](windows
 ## Get the code
 
 ```bash
-git clone https://github.com/microsoft/entrabot.git
+git clone --branch v0.3.1 https://github.com/microsoft/entrabot.git
 cd entrabot
 ```
 
-Or download the ZIP from <https://github.com/microsoft/entrabot> (Code > Download ZIP) and extract it.
+Or download the source code ZIP of the latest release from <https://github.com/microsoft/entrabot/releases/latest> and extract it.
+
+This clones the latest release, v0.3.1. `main` is development and may be ahead of it. Git then prints a note about a "detached HEAD": that is normal when you check out a release tag, not an error. To upgrade an existing install, see [Upgrading to a new release](../troubleshooting/migrations-and-upgrades.md#upgrading-to-a-new-release).
 
 ### macOS and Linux
 

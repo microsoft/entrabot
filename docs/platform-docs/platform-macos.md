@@ -115,9 +115,31 @@ in-memory cache for that run rather than writing an unencrypted cache to disk.
   anything already present.
 
 For step-by-step setup, see [macOS and Linux setup](../getting-started/macos-linux.md)
-and [Prerequisites](../getting-started/prerequisites.md). Setup on macOS has
-not yet been run end to end against a real tenant; see
+and [Prerequisites](../getting-started/prerequisites.md). On macOS only a
+repair run and the health check of setup have been run against a real tenant; see
 [What has been tested](../getting-started/macos-linux.md#what-has-been-tested).
+
+## Process containment
+
+The MCP server runs inside a Seatbelt sandbox by default (`sandbox-exec` with a profile
+generated at each start, or Microsoft eXecution Container when its executor is installed). It
+can read its repository, virtual environment, state and sign-in cache, and nothing else under
+the home directory, `/Users` or `/Volumes`. It can reach no system service, cannot listen on
+a port, and can signal only itself and what it started. It can write only its state
+and sign-in cache, and connect only through the launcher's allowlisting proxy to Microsoft's
+sign-in, Graph and Agent 365 hosts (plus the blob store and persona-sati when configured).
+
+An agent's certificate key stays outside the sandbox. The launcher reads it from the Keychain
+and answers the contained server's requests for a Hop 1 assertion over a socket pair only the
+two share (`entrabot.sandbox.signer`); nothing the server sends decides what is signed. This
+replaced a profile that let the server read `~/Library/Keychains` and reach `securityd`:
+attacked for real, a process inside read a keychain item that was not Entrabot's. A
+delegated-only setup has no certificate and keeps MSAL's cache in the Keychain, so it alone
+still gets the keychain folder and `com.apple.SecurityServer`.
+
+Run for real on macOS 27.2 with a licensed agent in a throwaway virtual machine, and attacked
+in four rounds (see the [Verification Record](../project/verification.md)).
+Settings, checks and how to turn it off: [Process Containment](../guides/containment.md).
 
 ## Default paths
 

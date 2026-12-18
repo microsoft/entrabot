@@ -31,6 +31,7 @@ import sys
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
 from pathlib import Path
 from typing import TYPE_CHECKING, Protocol, runtime_checkable
 
@@ -56,6 +57,13 @@ logger = logging.getLogger("entrabot.storage.backend")
 # the local backend. ``BlobBackend`` needs none of this, because the service makes the
 # conditional write atomic.
 _LOCAL_WRITE_LOCK = threading.Lock()
+_LOCAL_KEY_LOCKS: dict[str, threading.Lock] = {}
+_LOCAL_KEY_LOCKS_GUARD = threading.Lock()
+
+
+def _thread_key_lock(key: str) -> threading.Lock:
+    with _LOCAL_KEY_LOCKS_GUARD:
+        return _LOCAL_KEY_LOCKS.setdefault(key, threading.Lock())
 
 
 def _content_etag(content: str) -> str:
@@ -264,6 +272,10 @@ class MemoryBackend(Protocol):
         """Append *content* to *key*. Creates the key (and parents) if missing."""
         ...
 
+    def exclusive_key_lock(self, key: str):
+        """Serialize a read/compare/write sequence for *key* across processes."""
+        ...
+
     def exists(self, key: str) -> bool: ...
 
     def list(self, prefix: str = "") -> list[str]:
@@ -295,6 +307,44 @@ class LocalBackend:
             return None, None
         content = p.read_text(encoding=TEXT_ENCODING)
         return content, _content_etag(content)
+
+    @contextmanager
+    def exclusive_key_lock(self, key: str):
+        """Hold a per-key process and thread lock around CAS sequences."""
+        thread_lock = _thread_key_lock(key)
+        thread_lock.acquire()
+        try:
+            lock_dir = self._root / ".entrabot-locks"
+            lock_dir.mkdir(parents=True, exist_ok=True)
+            lock_path = lock_dir / f"{hashlib.sha256(key.encode('utf-8')).hexdigest()}.lock"
+            with open(lock_path, "a+b") as lock_file:
+                if os.name == "nt":
+                    import msvcrt
+
+                    lock_file.seek(0)
+                    if lock_file.read(1) == b"":
+                        lock_file.write(b"\0")
+                        lock_file.flush()
+                    lock_file.seek(0)
+                    msvcrt.locking(lock_file.fileno(), msvcrt.LK_LOCK, 1)
+                else:
+                    import fcntl
+
+                    fcntl.flock(lock_file.fileno(), fcntl.LOCK_EX)
+                try:
+                    yield
+                finally:
+                    if os.name == "nt":
+                        import msvcrt
+
+                        lock_file.seek(0)
+                        msvcrt.locking(lock_file.fileno(), msvcrt.LK_UNLCK, 1)
+                    else:
+                        import fcntl
+
+                        fcntl.flock(lock_file.fileno(), fcntl.LOCK_UN)
+        finally:
+            thread_lock.release()
 
     def write_text(
         self,
@@ -339,6 +389,8 @@ class LocalBackend:
             if not f.is_file() or is_temp_file_name(f.name):
                 continue
             rel = f.relative_to(self._root).as_posix()
+            if rel.startswith(".entrabot-locks/"):
+                continue
             if rel.startswith(prefix):
                 results.append(rel)
         return results
@@ -402,6 +454,11 @@ class BlobBackend:
         if if_absent:
             return _run_sync(self._store.put(key, data, if_none_match="*"))
         return _run_sync(self._store.put(key, data, if_match=if_match or None))
+
+    @contextmanager
+    def exclusive_key_lock(self, key: str):
+        # Azure Blob compare-and-set is already atomic; local locking is not needed.
+        yield
 
     def append_text(self, key: str, content: str) -> None:
         existing = self.read_text(key) or ""

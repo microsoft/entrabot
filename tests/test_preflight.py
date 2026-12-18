@@ -1194,12 +1194,17 @@ class TestCheckOldSetupKeys:
 
     def test_diagnostics_report_it_right_after_the_state_file(self, tmp_path: Path) -> None:
         names = [check.name for check in self._diagnose(_pending(tmp_path))]
-        assert names[:3] == ["State file", OLD_KEYS_CHECK, "Blueprint cert in OS keystore"]
+        assert names[:4] == [
+            "Entrabot version",
+            "State file",
+            OLD_KEYS_CHECK,
+            "Blueprint cert in OS keystore",
+        ]
 
     def test_diagnostics_with_nothing_pending_print_nothing_new(self, tmp_path: Path) -> None:
         names = [check.name for check in self._diagnose(_set_up_state(tmp_path))]
         assert OLD_KEYS_CHECK not in names
-        assert names[:2] == ["State file", "Blueprint cert in OS keystore"]
+        assert names[:3] == ["Entrabot version", "State file", "Blueprint cert in OS keystore"]
 
 
 # ─── format_report rendering ─────────────────────────────────────────────────
@@ -1773,9 +1778,11 @@ class TestTelemetryDiagnosis:
         assert check.name == TELEMETRY_CHECK_NAME
         assert check.status == "skip"
         assert "not switched on" in check.detail
-        assert "--configure-a365-observability" in (check.remediation or "") or (
-            "-ConfigureA365Observability" in (check.remediation or "")
-        )
+        # The flag for Agent 365 integration, which switches telemetry on; the 0.2.0 name
+        # (--configure-a365-observability) still works but is not the one named.
+        remediation = check.remediation or ""
+        assert "--configure-a365 " in remediation or "-ConfigureA365 " in remediation
+        assert "Observability" not in remediation and "observability" not in remediation
 
     def test_on_with_the_scope_passes_and_names_the_licence_condition(self) -> None:
         from entrabot.preflight import check_a365_telemetry
@@ -1822,3 +1829,309 @@ class TestTelemetryDiagnosis:
                 copilot_mcp_path=tmp_path / "absent2.json",
             )
         assert TELEMETRY_CHECK_NAME in [c.name for c in checks]
+
+
+class TestRegistryDiagnosis:
+    """The second line of Agent 365 integration in --diagnose: the agent's entry in the Agent
+    365 registry, from the ID the state file records, confirmed with Microsoft Graph."""
+
+    @staticmethod
+    def _state(tmp_path: Path, **values: str) -> Path:
+        path = tmp_path / ".entrabot-state.json"
+        path.write_text(json.dumps({"AGENT_ID": "agent-app", **values}), encoding="utf-8")
+        return path
+
+    @staticmethod
+    def _never(_root: Path) -> dict[str, str]:
+        pytest.fail("nothing recorded: Graph is not asked")
+
+    def test_nothing_recorded_is_not_registered_without_asking_graph(self, tmp_path: Path) -> None:
+        from entrabot.preflight import REGISTRY_CHECK_NAME, check_a365_registry
+
+        check = check_a365_registry(self._state(tmp_path), look_up=self._never)
+        assert check.name == REGISTRY_CHECK_NAME == "Agent 365 registry"
+        assert (check.status, check.detail) == ("skip", "not registered.")
+        assert "--configure-a365" in (check.remediation or "") or "-ConfigureA365" in (
+            check.remediation or ""
+        )
+
+    def test_a_joined_computer_says_another_may_have_registered_it(self, tmp_path: Path) -> None:
+        from entrabot.preflight import check_a365_registry
+
+        state = self._state(tmp_path, JOINED_EXISTING_AGENT="true")
+        check = check_a365_registry(state, look_up=self._never)
+        assert check.status == "skip"
+        assert "another computer may have registered it" in check.detail
+
+    def test_registered_and_confirmed_passes_with_its_id(self, tmp_path: Path) -> None:
+        from entrabot.preflight import check_a365_registry
+
+        seen: list[Path] = []
+
+        def present(root: Path) -> dict[str, str]:
+            seen.append(root)
+            return {"outcome": "present", "id": "registration-1", "reason": ""}
+
+        state = self._state(tmp_path, AGENT_REGISTRATION_ID="registration-1")
+        check = check_a365_registry(state, look_up=present)
+        assert check.status == "pass"
+        assert check.detail == "registered (ID registration-1); Microsoft Graph returns it."
+        assert seen == [tmp_path]
+
+    def test_one_graph_no_longer_has_is_a_warning(self, tmp_path: Path) -> None:
+        from entrabot.preflight import check_a365_registry
+
+        state = self._state(tmp_path, AGENT_REGISTRATION_ID="registration-1")
+        check = check_a365_registry(state, look_up=lambda _root: {"outcome": "gone"})
+        assert check.status == "warn"
+        assert "registration-1" in check.detail and "no longer has it" in check.detail
+
+    @pytest.mark.parametrize(
+        ("answer", "said"),
+        [
+            (
+                {"outcome": "permission-missing", "reason": "long text"},
+                "the setup app does not hold AgentRegistration.ReadWrite.All",
+            ),
+            ({"outcome": "no-access", "reason": "no setup app token: signed out"}, "signed out"),
+            ({"outcome": "could-not-check", "reason": "HTTP 503: busy"}, "HTTP 503"),
+        ],
+    )
+    def test_one_that_cannot_be_checked_says_why(
+        self, tmp_path: Path, answer: dict[str, str], said: str
+    ) -> None:
+        from entrabot.preflight import check_a365_registry
+
+        state = self._state(tmp_path, AGENT_REGISTRATION_ID="registration-1")
+        check = check_a365_registry(state, look_up=lambda _root: answer)
+        assert check.status == "warn"
+        assert check.detail.startswith("recorded as registration registration-1, but cannot be")
+        assert said in check.detail
+        assert check.remediation
+
+    # Found live on Ubuntu 24.04 with v0.3.0, where the only Azure CLI was setup's private
+    # copy: the line ended in the last two lines of a Python traceback, and its fix said to
+    # run --diagnose again later, which could never help. The script no longer needs the
+    # Azure CLI (tests/scripts/test_register_agent_instance.py); what is left here is that a
+    # script that stops without an answer is said in one line, with a fix that fits.
+
+    def test_a_check_that_stopped_says_its_error_in_one_line_not_a_traceback(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        from entrabot import preflight
+
+        (tmp_path / "scripts").mkdir()
+        (tmp_path / "scripts" / "register_agent_instance.py").write_text("", encoding="utf-8")
+
+        class Crashed:
+            returncode = 1
+            stdout = ""
+            stderr = (
+                "Traceback (most recent call last):\n"
+                '  File "/usr/lib/python3.12/subprocess.py", line 1955, in _execute_child\n'
+                "    raise child_exception_type(errno_num, err_msg, err_filename)\n"
+                "FileNotFoundError: [Errno 2] No such file or directory: 'az'\n"
+            )
+
+        monkeypatch.setattr(preflight.subprocess, "run", lambda argv, **kwargs: Crashed())
+        state = self._state(tmp_path, AGENT_REGISTRATION_ID="registration-1")
+
+        check = preflight.check_a365_registry(state)
+
+        assert check.status == "warn"
+        assert check.detail == (
+            "recorded as registration registration-1, but cannot be checked: the check "
+            "stopped with an error (FileNotFoundError: [Errno 2] No such file or directory: "
+            "'az')."
+        )
+        assert "Traceback" not in check.detail and "raise child_exception_type" not in check.detail
+        assert "again later" not in (check.remediation or "")
+        assert "register_agent_instance.py --check" in (check.remediation or "")
+
+    @pytest.mark.parametrize(
+        ("reason", "later"),
+        [
+            ("registration registration-1 could not be read (HTTP 503: busy)", True),
+            ("registration registration-1 could not be read (HTTP 429: slow down)", True),
+            ("Microsoft Graph could not be reached (ConnectionError)", True),
+            ("the check did not finish (timed out after 120 seconds)", True),
+            ("registration registration-1 could not be read (HTTP 403: Forbidden)", False),
+            ("registration registration-1 could not be read (HTTP 400: bad request)", False),
+        ],
+    )
+    def test_again_later_is_said_only_when_a_later_try_can_help(
+        self, tmp_path: Path, reason: str, later: bool
+    ) -> None:
+        from entrabot.preflight import check_a365_registry
+
+        state = self._state(tmp_path, AGENT_REGISTRATION_ID="registration-1")
+        answer = {"outcome": "could-not-check", "reason": reason}
+        check = check_a365_registry(state, look_up=lambda _root: answer)
+        assert check.status == "warn" and reason in check.detail
+        assert ("again later" in (check.remediation or "")) is later
+        if not later:
+            assert "register_agent_instance.py --check" in (check.remediation or "")
+
+    def test_an_unreadable_state_file_cannot_be_checked(self, tmp_path: Path) -> None:
+        from entrabot.preflight import check_a365_registry
+
+        path = tmp_path / ".entrabot-state.json"
+        path.write_text("{broken", encoding="utf-8")
+        check = check_a365_registry(path, look_up=self._never)
+        assert check.status == "warn" and "cannot be checked" in check.detail
+
+    def test_the_real_look_up_reads_the_scripts_result_line(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        from entrabot import preflight
+
+        (tmp_path / "scripts").mkdir()
+        (tmp_path / "scripts" / "register_agent_instance.py").write_text("", encoding="utf-8")
+        ran: list[list[str]] = []
+
+        class Done:
+            returncode = 0
+            stdout = 'chatter\nENTRABOT_RESULT={"outcome": "present", "id": "r1", "reason": ""}\n'
+            stderr = ""
+
+        def run(argv: list[str], **kwargs: object) -> Done:
+            ran.append(argv)
+            assert kwargs["cwd"] == tmp_path and kwargs["timeout"]
+            return Done()
+
+        monkeypatch.setattr(preflight.subprocess, "run", run)
+        assert preflight._look_up_registration(tmp_path)["outcome"] == "present"
+        assert ran[0][1:] == [
+            str(tmp_path / "scripts" / "register_agent_instance.py"),
+            "--check",
+            "--print-result",
+        ]
+
+    def test_the_real_look_up_never_raises(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        from entrabot import preflight
+
+        assert preflight._look_up_registration(tmp_path)["outcome"] == "could-not-check"
+        (tmp_path / "scripts").mkdir()
+        (tmp_path / "scripts" / "register_agent_instance.py").write_text("", encoding="utf-8")
+
+        def hang(argv: list[str], **kwargs: object) -> object:
+            raise preflight.subprocess.TimeoutExpired(argv, 120)
+
+        monkeypatch.setattr(preflight.subprocess, "run", hang)
+        assert preflight._look_up_registration(tmp_path)["outcome"] == "could-not-check"
+
+    def test_run_diagnostics_reports_telemetry_then_the_registry(self, tmp_path: Path) -> None:
+        from entrabot.preflight import REGISTRY_CHECK_NAME, TELEMETRY_CHECK_NAME
+
+        with patch("entrabot.preflight.run_smoke_checks", return_value=[]):
+            checks = run_diagnostics(
+                _telemetry_config(enabled=False, export=False),
+                state_path=tmp_path / "state.json",
+                expected_binary=tmp_path / "bin" / "entrabot-mcp",
+                claude_mcp_path=tmp_path / "absent.json",
+                copilot_mcp_path=tmp_path / "absent2.json",
+            )
+        names = [check.name for check in checks]
+        assert names.index(TELEMETRY_CHECK_NAME) + 1 == names.index(REGISTRY_CHECK_NAME)
+
+
+class TestAgentSponsorCheck:
+    """--diagnose compares .env's sponsor with the Agent Identity's sponsors in the
+    directory, which is what the server trusts."""
+
+    @staticmethod
+    def _config(**fields: object) -> EntraBotConfig:
+        values: dict[str, object] = {
+            "agent_object_id": "agent-identity",
+            "agent_user_id": "agent-user",
+            "human_user_id": "u-1",
+            "human_user_mails": ["pat@contoso.com"],
+        }
+        values.update(fields)
+        return EntraBotConfig(**values)  # type: ignore[arg-type]
+
+    @staticmethod
+    def _sponsor(user_id: str, mail: str | None = None):
+        from entrabot.identity.sponsors import AgentIdentitySponsor
+
+        return AgentIdentitySponsor(user_id=user_id, user_principal_name=None, mail=mail)
+
+    def test_pass_when_env_names_a_directory_sponsor(self) -> None:
+        from entrabot.preflight import SPONSOR_CHECK_NAME, check_agent_sponsor
+
+        check = check_agent_sponsor(
+            self._config(), fetch=lambda config: [self._sponsor("u-1", "pat@contoso.com")]
+        )
+        assert (check.name, check.status) == (SPONSOR_CHECK_NAME, "pass")
+
+    def test_warn_when_env_names_someone_else(self) -> None:
+        from entrabot.preflight import check_agent_sponsor
+
+        check = check_agent_sponsor(
+            self._config(human_user_id="u-old", human_user_mails=["old@contoso.com"]),
+            fetch=lambda config: [self._sponsor("u-1", "pat@contoso.com")],
+        )
+        assert check.status == "warn" and "not among" in check.detail
+        assert check.remediation
+
+    def test_warn_on_the_id_alone_when_the_record_cannot_be_read(self) -> None:
+        from entrabot.preflight import check_agent_sponsor
+
+        check = check_agent_sponsor(
+            self._config(human_user_id="u-old"), fetch=lambda config: [self._sponsor("u-1")]
+        )
+        assert check.status == "warn" and "not among" in check.detail
+
+    def test_warn_when_the_sponsors_record_cannot_be_read(self) -> None:
+        from entrabot.preflight import check_agent_sponsor
+
+        check = check_agent_sponsor(self._config(), fetch=lambda config: [self._sponsor("u-1")])
+        assert check.status == "warn" and "cannot read" in check.detail
+        assert "again" in check.remediation and "Microsoft Graph permissions" in check.remediation
+
+    def test_warn_when_the_sponsors_cannot_be_listed(self) -> None:
+        from entrabot.preflight import check_agent_sponsor
+
+        def fail(config: EntraBotConfig) -> list:
+            raise RuntimeError("HTTP 403")
+
+        check = check_agent_sponsor(self._config(), fetch=fail)
+        assert check.status == "warn" and "could not read" in check.detail
+
+    def test_skip_without_an_agent_identity(self) -> None:
+        from entrabot.preflight import check_agent_sponsor
+
+        check = check_agent_sponsor(
+            self._config(agent_object_id=None), fetch=lambda config: []
+        )
+        assert check.status == "skip"
+
+
+class TestVersionCheck:
+    def test_reports_the_running_version_and_never_fails(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        from entrabot import version as version_mod
+        from entrabot.preflight import VERSION_CHECK_NAME, check_version
+
+        monkeypatch.setattr(
+            version_mod, "release_status", lambda: ("warn", "Entrabot 0.2.0, not a release")
+        )
+        check = check_version()
+        assert (check.name, check.status) == (VERSION_CHECK_NAME, "warn")
+        assert "0.2.0" in check.detail and check.remediation
+
+    def test_run_diagnostics_includes_it(self, tmp_path: Path) -> None:
+        from entrabot.preflight import VERSION_CHECK_NAME
+
+        with patch("entrabot.preflight.run_smoke_checks", return_value=[]):
+            checks = run_diagnostics(
+                _telemetry_config(enabled=False, export=False),
+                state_path=tmp_path / "state.json",
+                expected_binary=tmp_path / "bin" / "entrabot-mcp",
+                claude_mcp_path=tmp_path / "absent.json",
+                copilot_mcp_path=tmp_path / "absent2.json",
+            )
+        assert checks[0].name == VERSION_CHECK_NAME

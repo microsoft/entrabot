@@ -4,6 +4,12 @@
 
 ## Non-Negotiables
 
+- **Follow the [contributor workflow](designs/PROCESS.md).** Every substantive
+  PR needs an issue; only trivial edits are exempt. For a significant change,
+  use a parent Feature, a design review Task and one Task per implementation
+  slice. Stop before implementation until a human maintainer approves the
+  design. Agents cannot approve designs. For suspected vulnerabilities use
+  [private reporting](SECURITY.md), not a public issue or design.
 - **Read Agent Identity platform docs BEFORE designing any auth flow.**
   When the task involves OAuth, OBO, Agent Identity, Agent Blueprint, Agent User,
   MSAL, app registration, redirect URIs, public/confidential clients, scope
@@ -35,9 +41,9 @@
 - **Sub-agent worktree installs must use a worktree-local venv, never the parent venv.** Running `pip install -e .` from inside a git worktree against the main repo's `.venv/bin/pip` silently re-points the parent venv's editable-install target at the worktree source tree. Every subsequent `entrabot-mcp` boot from the parent venv then loads code from the worktree — which has no `.env`, no auth, no polling, and no visible error. After any session that spawned sub-agents in worktrees, verify `.venv/bin/python3 -c "from entrabot import config; print(config.__file__)"` does NOT contain `.claude/worktrees/`. See `engineering-history/research/hard-won-learnings.md` Learning #36 for the full writeup.
 - **Sponsor DM wait pattern (host-gated).** When the human says "ping me when X is done" / "I'm going AFK, let me know" / any equivalent: confirm in Teams with `send_teams_message`, do the work, send the completion update with `send_teams_message`. What happens next depends on the host:
   - **Claude Code** (channel-push host): end the turn after sending. The entrabot background poll delivers the sponsor's reply as a next-turn `<channel source="entrabot">` system reminder. Do NOT call `wait_for_sponsor_dm` — it blocks the CLI session and freezes the conversation.
-  - **Non-Claude-Code hosts** (Copilot CLI, Codex, etc.): `send_teams_message` auto-blocks after sending and returns the sponsor's reply inline as `sponsor_reply`. No manual wait needed.
+  - **Non-Claude-Code hosts** (Copilot CLI, Codex, etc.): `send_teams_message` auto-blocks after sending and returns the sponsor's reply inline as `sponsor_reply`. No manual wait needed after sending. When asked to **turn on Entrabot, listen, or start polling** before any DM is sent, call `wait_for_sponsor_dm(timeout_seconds=0)` directly (zero idle token burn, shows the listener dog).
 
-  `wait_for_sponsor_dm` is reserved for the rare case the operator explicitly says "block until they reply" mid-task. NEVER poll in a loop. NEVER spawn `copilot -p` / headless subprocesses. NEVER use `watch_teams_replies` for this pattern. Full protocol: `prompts/anatomy/channel-discipline.md`. See Learning #54.
+  Also use `wait_for_sponsor_dm` when the operator explicitly says "block until they reply" mid-task. **NEVER create a host scheduler or recurring timer** (`/every`, `/loop`, `manage_schedule`, cron) to poll `read_interactions`, `read_teams_messages`, or `watch_teams_replies` — each tick burns a full model turn while idle and is mechanically blocked server-side (`PollingLoopDetectedError`). NEVER poll in a loop. NEVER spawn `copilot -p` / headless subprocesses. NEVER use `watch_teams_replies` for this pattern. Full protocol: `prompts/anatomy/channel-discipline.md`. See Learning #54.
 - **Never expose behavioral switches as MCP tool parameters.** LLMs will override them to skip waiting/blocking/validation. `send_teams_message` auto-wait is unconditional for non-Claude-Code hosts — determined by server-side host detection, not a parameter the model can set. If you need a knob, use an env var. See Learning #54.
 - **Memory routing is mechanically enforced.** A PreToolUse hook blocks
   `Write`/`Edit`/`NotebookEdit` to `~/.claude/projects/<slug>/memory/**`
@@ -89,6 +95,9 @@ Read the listed documentation before drafting code or a plan that touches the to
   - Persona-sati heartbeat (300s) — Agent-User-only; self-skips when `PERSONA_SATI_MCP_URL`/token command are unconfigured
 - **Operational storage is local by default.** Cloud (Azure Blob) is opt-in via `./scripts/setup.sh --use-cloud-memory` (on Windows: the setup wizard's memory question, or `scripts\setup-windows.cmd -UseCloudMemory`); recommended for durability but not required. The backend resolves from env at tool-call time: `KEEP_MEMORY_LOCAL=true` → `LocalBackend`, else `BLOB_ENDPOINT`+`BLOB_CONTAINER` → `BlobBackend`, else `LocalBackend`.
 - All structured data uses `dataclasses` or `pydantic` — no raw dicts
+- **Containment.** On macOS and Linux `entrabot-mcp` re-runs itself inside an OS sandbox (`src/entrabot/sandbox/`: Seatbelt, bubblewrap, or MXC when installed) behind an allowlisting proxy. A new outbound host must be added to `sandbox/policy.py` (`BASE_HOSTS`) or the call fails; a new file the server reads outside the repo, venv and `~/.entrabot` must be added to the policy too; and a new environment variable the server reads must match the list in `sandbox/launch.py` (`ENV_NAMES`, `ENV_PREFIXES`), or it is not there when contained. `ENTRABOT_CONTAINMENT=off` opts out. **A change to the sandbox is not done until it has been attacked for real:** `tests/sandbox/test_bwrap_for_real.py` and `test_dbusproxy_for_real.py` run on Linux with a working `bwrap`, and skip elsewhere. CI runs them on each pull request (`.github/workflows/test-linux-sandbox.yml`, which fails if one skips); they do not run on a Mac, so wait for that job or run them on Linux. For the macOS sandbox, `scripts/macvm.sh up` / `test` / `down` makes a throwaway Mac (a Tart virtual machine) to attack it in, without this computer's credentials. The first Linux sandbox passed every unit test and was escaped the first time it was attacked.
+- **Recipient policy.** Any new tool that reaches a new person (mail, chat, invite, share) must call `_refuse_unless_allowed()` before Graph, and any tool that sends or creates must call `_audit_before()` and stop on its refusal.
+- **Agent 365 integration** is opt-in (one setup question, `--configure-a365`): telemetry (`ENTRABOT_A365_*`; MCP tools are traced automatically by `observability/mcp_runs.py` and must never put content in spans) and the agent's entry in the Agent 365 registry (`entrabot.a365.registry`, `scripts/register_agent_instance.py`). The setup app gets `AgentRegistration.ReadWrite.All` only on a yes, through the signed-in administrator's Azure CLI.
 
 ## Key implementation patterns
 
@@ -221,7 +230,13 @@ cognition rules, and degraded-mode flags in a single packet.
 
 ## Active Work
 
-Current state lives in `docs/project/status.md`; actionable backlog lives in GitHub issues. Design references: `docs/architecture/storage-and-memory.md` (mind-body split, storage backends), `docs/clients/persona-sati-host-bootstrap.md` (host protocol), `engineering-history/decisions/005-cloud-hosted-memory.md` (cloud memory). `scripts/claude_memory_sync.py` is a manual migration tool only; persona-sati owns memory sync.
+See the [design index](designs/README.md) for every design and its state:
+in flight (with owners and pending decisions), proposed, shipped and not
+pursued. Use [GitHub issues](https://github.com/microsoft/entrabot/issues) for
+tasks and deferrals, [status](docs/project/status.md) for current behavior and
+limits, and [engineering history](engineering-history/README.md) for the older
+numbered decisions, learnings and research. A shipped or unapproved design is
+a record of what was decided, not instructions.
 
 ## Memory types
 
@@ -249,7 +264,7 @@ Two memory systems coexist in this project:
 - `docs/project/status.md` — current shipped capabilities, active development, and known limitations
 - `prompts/agent_system.md` + `prompts/anatomy/*.md` — the body prompt (security, channel discipline, identity/tools)
 - `docs/architecture/storage-and-memory.md` + `docs/clients/persona-sati-host-bootstrap.md` — mind-body split and persona-sati host bootstrap
-- `engineering-history/decisions/005-cloud-hosted-memory.md` — cloud memory spec (phase plan + open TODOs)
+- `engineering-history/decisions/005-cloud-hosted-memory.md` — historical cloud memory rationale, not the current retention policy
 - `engineering-history/decisions/006-remove-bot-gateway-mode.md` — why the Bot Gateway mode was removed
 - `docs/index.md` — doc site entry point
 - `engineering-history/investigations/mcp-disconnect-investigation.md` — **Historical, resolved.** Documents a past investigation into an Entrabot MCP disconnect after sustained activity. Retained only for prior diagnostic context; do not treat it as an open issue.
@@ -332,6 +347,7 @@ powershell -ExecutionPolicy Bypass -File scripts\teardown-windows.ps1
 - `src/entrabot/tools/teams.py`: Three-hop token flow + Teams Graph API (send, read, filter, chat creation, add members cross-tenant)
 - `src/entrabot/mcp_server.py`: FastMCP server — Teams tools + 2 authenticated session types + background poll + channel push + token refresh (generic instructions — personality in persona-sati)
 - `src/entrabot/config.py`: `ENTRABOT_MODE` (auto/delegated/agent_user — validated, not currently consumed by `_init_auth`) + all env config
-- `engineering-history/decisions/`: archived ADR history — every significant architectural choice was recorded here at the time it was made; no longer part of the published docs site
+- [Designs](designs/README.md): every design in every state; a design stays after it ships and is the decision record
+- [Architecture decisions](engineering-history/decisions/README.md): ADRs 001 to 006, a closed series kept outside the published site
 - `engineering-history/research/hard-won-learnings.md` — READ THIS before making changes
 - `engineering-history/investigations/mcp-disconnect-investigation.md`: historical, resolved MCP-disconnect dossier — retained for prior diagnostic context

@@ -47,8 +47,9 @@ provide the capability, such as document-level Word comments — Microsoft
 Graph drive-item `/comments` is not a substitute for Word comments on `.docx`
 files.
 
-Agent 365 telemetry (OpenTelemetry) is optional and separate from Work IQ;
-see [Telemetry and the Agent 365 registry](#telemetry-and-the-agent-365-registry).
+Agent 365 integration (telemetry through OpenTelemetry, and the agent's entry in
+the Agent 365 registry) is optional and separate from Work IQ; see
+[Telemetry and the Agent 365 registry](#telemetry-and-the-agent-365-registry).
 It does not replace Entrabot's own audit log.
 
 ## `ToolingManifest.json` is authoritative
@@ -213,7 +214,11 @@ token's `scp` claim. See Microsoft Learn,
 privilege: only the scopes the manifest needs (`enumeratedScopes`) and no app
 roles (`noRoles`). An entry that already covers them, such as the CLI's
 `allAllowed` one, is left alone; one with fewer scopes is widened, never
-narrowed. On a real tenant, Microsoft's token service took 20 to 45 seconds to
+narrowed. Graph's reads of the collection can lag behind its writes, even after
+a read has shown an entry, and it refuses a create for an entry that is already
+there with `400 Request_BadRequest` ("…already exists."), not `409`; the script
+reads every entry back and counts that answer as written once a read shows the
+entry. On a real tenant, Microsoft's token service took 20 to 45 seconds to
 honour a new entry, so setup checks the agent's tokens for each audience for
 about two minutes, and the health check (`scripts\setup-windows.cmd -Diagnose`,
 or `./scripts/setup.sh --diagnose` on macOS and Linux) runs the same check.
@@ -226,8 +231,8 @@ or `./scripts/setup.sh --diagnose` on macOS and Linux) runs the same check.
    this itself, with no Agent 365 CLI, .NET SDK, PowerShell 7 or
    `a365.config.json`: answer yes to the Word, Excel and OneDrive question, or
    pass `-ConfigureA365WorkIq` on Windows and `--configure-a365-work-iq` to
-   `./scripts/setup.sh` on macOS and Linux. On macOS and Linux this path has not
-   yet been run against a real tenant.
+   `./scripts/setup.sh` on macOS and Linux. On Linux this path has been run
+   against a real tenant (Ubuntu 24.04); on macOS it has not.
 3. Keep the generated `ToolingManifest.json` in a location Entrabot
    discovers, or set the configured manifest path.
 4. Run the relevant Word MCP tool and confirm the audit event identifies the
@@ -243,9 +248,12 @@ presentation vary by tenant.
 
 Agent 365 shows an agent's activity in Microsoft Defender, the Microsoft 365
 admin center and Microsoft Purview from OpenTelemetry spans the agent sends,
-and lists the agent in the Agent 365 registry only once it is registered.
-These are two separate things, and Entrabot does the first and offers the
-second as an opt-in script.
+and lists the agent in the Agent 365 registry (Microsoft 365 admin center >
+Agents > All agents > Registry) only once it is registered. These are two
+separate things in Microsoft's terms. Setup does both with one question,
+**Agent 365 integration** (default no): telemetry first, then the
+registration. Each half reports its own result, and a failure in either never
+stops setup or undoes the other.
 
 **Which SDK.** Entrabot uses Microsoft's OpenTelemetry Distro,
 [`microsoft-opentelemetry`](https://learn.microsoft.com/microsoft-agent-365/developer/microsoft-opentelemetry)
@@ -274,9 +282,11 @@ It uses the delegated route: the agent's own Agent User token for
 `Agent365.Observability.OtelWrite` on the Agent 365 Observability resource
 (`9b975845-388f-4429-889e-eab1ef63949c`), kept fresh in the background.
 
-**Switching it on.** Answer yes to the telemetry question in setup, or pass
-`--configure-a365-observability` to `./scripts/setup.sh` (macOS, Linux) or
-`-ConfigureA365Observability` to `scripts\setup-windows.cmd`. Setup runs
+**Switching it on.** Answer yes to the Agent 365 integration question in
+setup, or pass `--configure-a365` to `./scripts/setup.sh` (macOS, Linux) or
+`-ConfigureA365` to `scripts\setup-windows.cmd`. The 0.2.0 names,
+`--configure-a365-observability` and `-ConfigureA365Observability`, still work
+and now mean the same: telemetry and the registry. For telemetry, setup runs
 `scripts/ensure_a365_observability_permissions.py` with the setup credential
 (the Blueprint principal's tenant-wide grant, the Blueprint's inheritable
 permission and the Agent Identity's grant for its Agent User), checks as the
@@ -284,30 +294,93 @@ agent that its token carries the scope, and only then writes
 `ENTRABOT_A365_OBSERVABILITY_ENABLED=true` and
 `ENTRABOT_A365_EXPORT_ENABLED=true` to `.env`. A failure never stops setup.
 `--diagnose` (`-Diagnose`) reports whether telemetry is on and whether the
-agent's token carries the scope.
+agent's token carries the scope ("Agent 365 telemetry"), and on the next line
+whether the agent is registered ("Agent 365 registry").
+
+**No Azure Monitor.** Entrabot exports only to Agent 365 and never enables the
+distro's Azure Monitor export. The distro still makes two calls of its own:
+usage statistics to an Application Insights ingestion host, and a settings
+lookup at `settings.sdk.monitor.azure.com` by the Azure Monitor exporter it
+loads. Before it starts the distro, Entrabot sets
+`MICROSOFT_OTEL_SDKSTATS_DISABLED`, `APPLICATIONINSIGHTS_STATSBEAT_DISABLED_ALL`
+and `APPLICATIONINSIGHTS_CONTROLPLANE_DISABLED` to `true`, which stops both. A
+value you have already set is kept (`src/entrabot/observability/runtime.py`).
 
 **Licence.** Microsoft accepts the spans with `200 OK` but drops them
 (`tenant_not_licensed`) unless at least one user in the tenant has a
 **Microsoft 365 E7 or Microsoft Agent 365 licence assigned**
 ([drop conditions](https://learn.microsoft.com/microsoft-agent-365/developer/observability-concepts#limits-and-drop-conditions)).
-Neither setup nor diagnose can see that; both say so.
+Neither setup nor diagnose can see that; both say so. Because the status code is
+`200` either way, look at the response body: in a run against a licensed tenant
+it listed each span with status `sent` for each of Agent 365's sinks and
+`rejectedSpans: 0` (see the [Verification Record](../project/verification.md)).
 
 **The registry.** Learn: "Creating a Microsoft Entra identity alone doesn't
 register the instance." An agent whose Blueprint was made through Microsoft
 Graph, as Entrabot's is, registers with the Agent Registry API
 (`POST https://graph.microsoft.com/beta/copilot/agentRegistrations`,
-`AgentRegistration.ReadWrite.All`). `scripts/register_agent_instance.py` does
-that for this machine's agent: a dry run by default, `--apply` to write, the
-registration's ID kept in `.entrabot-state.json` so a later run updates it
-instead of creating another. It is not part of setup, because:
+`AgentRegistration.ReadWrite.All`). With Agent 365 integration switched on,
+setup does it in two steps:
 
-- the setup (Provisioner) app does not hold `AgentRegistration.ReadWrite.All`;
-  an administrator has to add it and consent, and the script stops when the
-  token lacks it;
-- the API is beta, has no documented list call, and Learn does not say whether
-  `agentIdentityId` takes the Agent Identity's app ID or object ID (the script
-  sends app IDs);
-- it has not been run against a tenant.
+1. **The permission.** While it brings the setup (Provisioner) app's
+   permissions up to date, setup adds the Microsoft Graph application
+   permission `AgentRegistration.ReadWrite.All` to that app and grants admin
+   consent for it. It does this the way it gives the app its other
+   permissions: through the signed-in administrator's Azure CLI
+   (`az ad app permission add`, then `az ad app permission admin-consent`),
+   so the grant needs a Global Administrator or Privileged Role
+   Administrator. The setup app never grants it to itself. A setup that
+   answers no never adds it. Setup never removes it either: the setup app is
+   shared by every Entrabot agent in the tenant, and another agent's
+   registration may need it. Consent answering success is not taken as
+   proof: right after the permission is added, Microsoft can answer success
+   and grant nothing. Setup checks that the grant shows on the setup app and
+   consents again until it does, for about three minutes at most. A run that
+   took the setup app over because an administrator had already approved it
+   (the second and later computers in a tenant) runs no admin consent, which
+   would grant everything the app declares. It grants this one permission on
+   its own instead, with an app role assignment
+   (`POST /servicePrincipals/{Graph}/appRoleAssignedTo`) through the same
+   sign-in, and checks that it shows. If it cannot be added or never shows,
+   setup says why and carries on.
+2. **The registration**, after telemetry:
+   `scripts/register_agent_instance.py --apply`, with the setup app's token.
+   The request body is built in one place
+   (`entrabot.a365.registry.build_registration`): the Agent Identity's app ID
+   as `agentIdentityId` and `sourceAgentId`, the Blueprint's app ID as
+   `agentIdentityBlueprintId`, the agent's sponsors as owners, and as display
+   name `ENTRABOT_AGENT_DISPLAY_NAME` from `.env` when set, else the part of
+   the agent's address before the `@`. The registration's ID is kept in
+   `.entrabot-state.json` (`AGENT_REGISTRATION_ID`), so a later run reads and
+   updates it instead of creating another; if Graph says it is gone (404), a
+   new one is created; any other answer creates nothing.
+
+The API is beta and has no list call: nothing can be looked up by agent, so a
+computer knows only what it recorded. A computer that **joined** an agent that
+already existed (`--use-blueprint`; setup records `JOINED_EXISTING_AGENT` in
+its state file) does not create a registration, because another computer may
+have made one: setup says so and shows the two commands to use instead,
+`register_agent_instance.py --registration-id <ID> --apply` to record and
+update the one another computer made (its `--diagnose` shows the ID), or
+`register_agent_instance.py --apply` if none did. A computer joined with an
+older setup has no such record and cannot be told apart from the one that
+created the agent.
+
+Teardown with `--delete-agent` (`-DeleteAgent`) deletes the registration this
+computer recorded (`DELETE .../agentRegistrations/{id}`), after the agent,
+best-effort; one it cannot delete is a to-do with where to delete it. A
+disconnect alone leaves the registration alone. The admin center can keep
+listing a deleted agent for a few minutes.
+
+Run for real on Linux (see the [Verification Record](../project/verification.md)):
+setup registered the agent, Graph accepted the app IDs above, and for an Entra
+agent identity the registration ID Graph returned was the agent identity's ID.
+About a minute later the admin center listed the agent with platform
+"Entrabot", the sponsor as owner and the Entra agent ID. Teardown's delete
+worked, and the admin center stopped listing the agent a few minutes after it.
+Run for real on Windows too: registration, `-Diagnose`, the admin center
+listing and teardown's delete. Not yet run on macOS, nor with a second
+computer joining a registered agent, nor on Windows as a standard user.
 
 Microsoft's other route, the Agent 365 CLI's `a365 setup all`, creates its own
 Blueprint with a client secret and an Azure App Service. Do not run it against

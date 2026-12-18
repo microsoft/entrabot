@@ -37,6 +37,14 @@ would grant nobody anything: an administrator has already approved it for every 
 setup needs, or nobody else can use it. Otherwise setup stops and says why; set
 ENTRABOT_PROVISIONER_APP_ID_VERIFIED to the application ID of the app you have checked to
 use that one.
+
+One permission is added only when asked for: ``AgentRegistration.ReadWrite.All``, which lets
+the Provisioner app manage the agent's entry in the Agent 365 registry. Setup asks for it by
+setting ENTRABOT_GRANT_AGENT_REGISTRATION=1 when the person says yes to Agent 365
+integration. It is added and admin-consented the same way as the others, through the
+signed-in administrator's Azure CLI (``az ad app permission add`` and ``admin-consent``),
+never by the Provisioner app itself, and a failure only skips it: setup carries on. Its
+result is one ``ENTRABOT_REGISTRY_PERMISSION=<json>`` line.
 """
 
 from __future__ import annotations
@@ -53,10 +61,15 @@ import subprocess
 import sys
 import tempfile
 import time
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import azure_cli  # noqa: E402
+from script_output import make_output_safe  # noqa: E402
 
 MS_GRAPH_API_ID = "00000003-0000-0000-c000-000000000000"
 PROVISIONER_APP_DISPLAY_NAME = "EntraBot Agent ID Provisioner"
@@ -77,6 +90,14 @@ AGENT_ID_PERMISSION_MATCHERS = [
     "AgentIdentity",
     "AgentIdUser",
 ]
+
+# Added only when the person says yes to Agent 365 integration (least privilege: a setup that
+# says no never gains it). Lets the Provisioner app create, update and delete the agent's entry
+# in the Agent 365 registry (scripts/register_agent_instance.py).
+REGISTRY_PERMISSION_VALUE = "AgentRegistration.ReadWrite.All"
+GRANT_REGISTRY_ENV = "ENTRABOT_GRANT_AGENT_REGISTRATION"
+# What the wizard (src/entrabot/winsetup/agentregistry.py) reads; tests on both sides pin it.
+REGISTRY_PERMISSION_MARKER = "ENTRABOT_REGISTRY_PERMISSION="
 
 
 class ProvisionerBootstrapError(RuntimeError):
@@ -911,8 +932,28 @@ def _quote_for_cmd(arg: str) -> str:
     return quoted
 
 
+class AzureCliMissing(ProvisionerBootstrapError):
+    """No Azure CLI on PATH, in the standard install folder, or where setup installs one."""
+
+
+def _az_off_path() -> Any:
+    """The Azure CLI that is not on PATH: the standard Windows install folder, then the
+    private copy setup installs (``~/.entrabot/tools/azure-cli``, on Windows under
+    ``%LOCALAPPDATA%``). The same lookup as the setup wizard's, so a script run by hand
+    finds the Azure CLI setup installed and signed in. None when there is neither."""
+    return azure_cli.off_path()
+
+
+def _az_missing_message() -> str:
+    return azure_cli.missing_message()
+
+
 def _az_command(args: list[str]) -> tuple[list[str] | str, dict[str, str] | None]:
     """The command (and environment) that runs ``az`` with these arguments.
+
+    The ``az`` on PATH, else the one setup uses (:func:`_az_off_path`): a computer that
+    had no Azure CLI has only setup's private copy, which is not on PATH. Raises
+    :class:`AzureCliMissing` when there is none.
 
     On Windows ``az`` is ``az.cmd``, a batch file that ends in ``python -m azure.cli
     %*`` inside an ``IF ( ... )`` block. Arguments are re-parsed by cmd.exe on the
@@ -921,7 +962,15 @@ def _az_command(args: list[str]) -> tuple[list[str] | str, dict[str, str] | None
     takes cmd.exe out of the path altogether; only when the layout isn't recognised
     does the call go through the shim, with such arguments quoted.
     """
-    az_bin = shutil.which("az") or "az"
+    az_bin = shutil.which("az")
+    if not az_bin:
+        location = _az_off_path()
+        if location is None:
+            raise AzureCliMissing(_az_missing_message())
+        if location.source != "standard":
+            # Setup's private copy: its own interpreter, as setup starts it.
+            return [*location.command, *args], None
+        az_bin = str(location.bin_dir / "az.cmd")  # ...\CLI2\wbin, read below
     if sys.platform != "win32" or not az_bin.lower().endswith((".cmd", ".bat")):
         return [az_bin, *args], None
 
@@ -956,13 +1005,28 @@ def _az_env(env: dict[str, str] | None) -> dict[str, str] | None:
     return result
 
 
+# ``run_az`` returns it, with :func:`_az_missing_message` as the error, when there is no
+# Azure CLI to start: the exit code a shell gives a command it cannot find.
+AZ_MISSING_EXIT = azure_cli.MISSING_EXIT
+
+
 def run_az(args: list[str], capture: bool = True) -> tuple[int, str, str]:
-    """Run an az CLI command, return (returncode, stdout, stderr)."""
-    command, env = _az_command(args)
+    """Run an az CLI command, return (returncode, stdout, stderr).
+
+    Never raises for a missing Azure CLI: every caller already reports a failed ``az``
+    from its exit code and stderr, so the plain sentence of :func:`_az_missing_message`
+    reaches the person where a traceback did before."""
+    try:
+        command, env = _az_command(args)
+    except AzureCliMissing as exc:
+        return AZ_MISSING_EXIT, "", str(exc)
     env = _az_env(env)
-    result = subprocess.run(  # noqa: S603 — az with a fixed argument list
-        command, capture_output=capture, text=True, errors="replace", env=env
-    )
+    try:
+        result = subprocess.run(  # noqa: S603 — az with a fixed argument list
+            command, capture_output=capture, text=True, errors="replace", env=env
+        )
+    except FileNotFoundError:  # found a moment ago, gone now
+        return AZ_MISSING_EXIT, "", _az_missing_message()
     return result.returncode, (result.stdout or "").strip(), (result.stderr or "").strip()
 
 
@@ -1310,6 +1374,242 @@ def _ensure_permissions_and_consent(client_id: str, required_values: list[str]) 
     if any(term in lowered for term in ["insufficient", "authorization", "privilege", "admin"]):
         _print_admin_required("grant admin consent for the provisioner app", consent_error)
     raise ProvisionerBootstrapError(consent_error or "admin consent failed")
+
+
+def optional_permission_values() -> list[str]:
+    """The permissions this run adds besides setup's own: the registry permission when setup
+    asks for it (``ENTRABOT_GRANT_AGENT_REGISTRATION=1``), else none."""
+    return [REGISTRY_PERMISSION_VALUE] if os.environ.get(GRANT_REGISTRY_ENV) == "1" else []
+
+
+# Admin consent for an optional permission: az answering 0 is not proof. Live, consent run
+# two seconds after the permission was added answered 0 and granted nothing (Microsoft had
+# consented the app's permissions as they were before the add), so each consent is checked
+# against the service principal's app role assignments. One pause per attempt, so at most
+# len() consent calls: after a consent az reports as done, the pause is spent waiting for
+# Microsoft to record it before consenting again; after one that failed, it is the wait
+# before the next try. Live, the grant was recorded only after the third consent, about 50
+# seconds in, so there is room for twice that. At worst 110 seconds of waiting, plus 6
+# consent calls and 12 reads of the consented permissions (3 az calls each): roughly three
+# minutes.
+_OPTIONAL_CONSENT_WAITS = (5, 10, 15, 20, 30, 30)
+
+# A takeover run grants an optional permission with one app role assignment instead (see
+# _assign_graph_role), which Microsoft recorded within a second or two live. Look at once,
+# then after each of these pauses.
+_ASSIGNMENT_RECORD_WAITS = (2, 5, 10)
+
+# What Graph says when the app role assignment is already there: that is success.
+_ASSIGNMENT_EXISTS = "permission being assigned already exists on the object"
+
+
+def _assign_graph_role(client_id: str, role_id: str) -> tuple[int, str]:
+    """Grant exactly one Microsoft Graph application permission (*role_id*) to the app's
+    service principal, through the signed-in administrator's az: an app role assignment
+    (``POST /servicePrincipals/{Graph}/appRoleAssignedTo``), not admin consent, which grants
+    everything the app declares. Returns (az's exit code, its error); an assignment that
+    already exists counts as done.
+
+    The body goes in a file (``--body @file``): JSON on the command line doesn't survive
+    az.cmd on Windows. Nothing here uses a --query with parentheses, for the same reason.
+    """
+    rc, out, err = run_az(["ad", "sp", "show", "--id", client_id, "--query", "id", "-o", "json"])
+    principal_id = _az_scalar(out) if rc == 0 else ""
+    if not principal_id:
+        return (rc or 1), err or "the setup app's service principal could not be read"
+    try:
+        graph_id = _graph_service_principal_id()
+    except ProvisionerBootstrapError as exc:
+        return 1, f"Microsoft Graph's service principal could not be read ({exc})"
+    body = {"principalId": principal_id, "resourceId": graph_id, "appRoleId": role_id}
+    with tempfile.NamedTemporaryFile(
+        suffix=".json", mode="w", delete=False, encoding="utf-8"
+    ) as tf:
+        json.dump(body, tf)
+        body_path = tf.name
+    try:
+        rc, _, err = run_az(
+            [
+                "rest",
+                "--method",
+                "POST",
+                "--url",
+                f"https://graph.microsoft.com/v1.0/servicePrincipals/{graph_id}/appRoleAssignedTo",
+                "--headers",
+                "Content-Type=application/json",
+                "--body",
+                f"@{body_path}",
+            ]
+        )
+    finally:
+        with contextlib.suppress(OSError):
+            os.unlink(body_path)
+    if rc != 0 and _ASSIGNMENT_EXISTS in (err or "").lower():
+        return 0, ""
+    return rc, err
+
+
+def _ensure_optional_permission(client_id: str, value: str, *, may_consent: bool) -> dict[str, str]:
+    """Add the Microsoft Graph application permission *value* to the Provisioner app and
+    grant admin consent for it, through the signed-in administrator's Azure CLI, as
+    :func:`_ensure_permissions_and_consent` does for setup's own permissions; then check that
+    the consent took (see ``_OPTIONAL_CONSENT_WAITS``).
+
+    Never raises: the result is ``{"permission", "status", "reason"}``, where status is
+
+    * ``present``: an administrator has already consented to it;
+    * ``granted``: added (if it was not declared) and consented in this run, and the consent
+      is recorded on the app's service principal (az answering 0 is not taken as proof);
+    * on an app taken over on an administrator's approval (*may_consent* False; see
+      _confirm_already_approved), this run never runs admin consent, which would grant
+      everything the app declares: it grants this one permission on its own with an app
+      role assignment (:func:`_assign_graph_role`), and ``granted`` means that, recorded;
+    * ``failed``: it could not be added or consented. A declaration this run added is taken
+      back, so no later admin consent grants it by surprise.
+    """
+
+    def result(status: str, reason: str = "") -> dict[str, str]:
+        return {"permission": value, "status": status, "reason": reason}
+
+    try:
+        role_id = resolve_graph_permissions().get(value)
+    except ProvisionerBootstrapError as exc:
+        return result("failed", f"Microsoft Graph's permissions could not be read ({exc})")
+    if not role_id:
+        return result(
+            "failed", f"Microsoft Graph has no application permission named {value} in this tenant"
+        )
+    role = str(role_id).lower()
+    if role in {item.lower() for item in _get_consented_graph_role_ids(client_id)}:
+        print(f"  Provisioner app already holds {value} (admin-consented)")
+        return result("present")
+    try:
+        declared = {item.lower() for item in _get_existing_permission_role_ids(client_id)}
+    except ProvisionerBootstrapError as exc:
+        return result("failed", f"the setup app's permissions could not be read ({exc})")
+    added = False
+    if role not in declared:
+        rc, _, err = run_az(
+            [
+                "ad",
+                "app",
+                "permission",
+                "add",
+                "--id",
+                client_id,
+                "--api",
+                MS_GRAPH_API_ID,
+                "--api-permissions",
+                f"{role_id}=Role",
+            ]
+        )
+        if rc != 0 and "already exists" not in err.lower():
+            return result("failed", f"it could not be added to the setup app: {_az_error(err, rc)}")
+        added = rc == 0
+
+    def recorded() -> bool:
+        return role in {item.lower() for item in _get_consented_graph_role_ids(client_id)}
+
+    if not may_consent:
+        reason = _grant_one_role(client_id, value, str(role_id), recorded)
+        if not reason:
+            return result("granted")
+        return result("failed", _take_back(client_id, str(role_id), added, reason))
+
+    print(f"  Granting admin consent for {value} on the provisioner app...")
+    rc, err = 1, ""
+    attempts = len(_OPTIONAL_CONSENT_WAITS)
+    for attempt, wait in enumerate(_OPTIONAL_CONSENT_WAITS, 1):
+        rc, _, err = run_az(["ad", "app", "permission", "admin-consent", "--id", client_id])
+        if rc == 0:
+            done = recorded()
+            if not done:
+                print(
+                    f"  Microsoft has not recorded the admin consent for {value} on the setup "
+                    f"app yet; checking again in {wait}s..."
+                )
+                time.sleep(wait)
+                done = recorded()
+            if done:
+                print(f"  Admin consent granted for {value}")
+                return result("granted")
+            if attempt < attempts:
+                print(
+                    "  Still not recorded; running admin consent again "
+                    f"(attempt {attempt + 1}/{attempts})..."
+                )
+            continue
+        if _is_missing_privilege(err) or attempt == attempts:
+            break
+        print(f"  Retrying admin consent in {wait}s (attempt {attempt + 1}/{attempts})...")
+        time.sleep(wait)
+    if rc == 0:
+        reason = (
+            "Microsoft accepted the admin consent for it, but had still not recorded it on the "
+            f"setup app after {attempts} tries over about three minutes; run setup again to try "
+            "once more"
+        )
+    elif _is_missing_privilege(err):
+        reason = f"admin consent for it needs the {_CONSENT_ROLES} role"
+    else:
+        reason = f"admin consent for it failed: {_az_error(err, rc)}"
+    return result("failed", _take_back(client_id, str(role_id), added, reason))
+
+
+def _take_back(client_id: str, role_id: str, added: bool, reason: str) -> str:
+    """Take back a declaration this run *added* for an optional permission it could not
+    grant, so no later admin consent grants it by surprise. Returns *reason*, with what
+    went wrong if the declaration stays."""
+    if not added:
+        return reason
+    back, _, back_err = run_az(
+        [
+            "ad",
+            "app",
+            "permission",
+            "delete",
+            "--id",
+            client_id,
+            "--api",
+            MS_GRAPH_API_ID,
+            "--api-permissions",
+            role_id,
+        ]
+    )
+    if back != 0:
+        still = _az_error(back_err, back)
+        reason += f"; it stays declared on the setup app without consent ({still})"
+    return reason
+
+
+def _grant_one_role(client_id: str, value: str, role_id: str, recorded: Callable[[], bool]) -> str:
+    """A takeover run's grant of one optional permission: one app role assignment, then
+    a short look for it on the setup app. Returns "" once it shows, else why it failed."""
+    print(
+        f"  Granting {value} to the provisioner app on its own (this run approves nothing "
+        "else for the app it took over)..."
+    )
+    rc, err = _assign_graph_role(client_id, role_id)
+    if rc != 0:
+        if _is_missing_privilege(err):
+            return f"granting it needs the {_CONSENT_ROLES} role"
+        return f"it could not be granted to the setup app: {_az_error(err, rc)}"
+    if recorded():
+        print(f"  Granted {value} to the provisioner app")
+        return ""
+    for wait in _ASSIGNMENT_RECORD_WAITS:
+        print(
+            f"  Microsoft has not recorded {value} on the setup app yet; checking again "
+            f"in {wait}s..."
+        )
+        time.sleep(wait)
+        if recorded():
+            print(f"  Granted {value} to the provisioner app")
+            return ""
+    return (
+        "Microsoft accepted the grant, but had still not recorded it on the setup app after "
+        "about 20 seconds; run setup again to try once more"
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -2017,6 +2317,7 @@ def _provisioner_app_for_this_machine(
 def ensure_app_registration(
     required_values: list[str],
     wait_for_propagation: bool = True,
+    optional_values: list[str] | None = None,
 ) -> tuple[str, str | CngProvisionerCert, str]:
     """Ensure the dedicated provisioner app exists with cert-auth.
 
@@ -2036,6 +2337,11 @@ def ensure_app_registration(
     existing app with the Provisioner's name that this run would grant nobody anything by
     taking over, else a new one; an app with the name that can't be shown to be safe stops
     setup before anything in Entra changes.
+
+    *optional_values* are permissions added after setup's own, best-effort
+    (:func:`_ensure_optional_permission`): each prints one ``REGISTRY_PERMISSION_MARKER``
+    line with its result, and none of them stops setup. They are not part of what decides
+    whether an existing app may be taken over.
     """
     configured_tenant_id = os.environ.get("ENTRABOT_TENANT_ID")
     saved_tenant_id = get_state("TENANT_ID")
@@ -2124,6 +2430,11 @@ def ensure_app_registration(
         permissions_changed = _confirm_already_approved(client_id, required_values)
         _record_provisioner_app(client_id)
 
+    for value in optional_values or []:
+        outcome = _ensure_optional_permission(client_id, value, may_consent=may_consent)
+        print(REGISTRY_PERMISSION_MARKER + json.dumps(outcome))
+        permissions_changed = permissions_changed or outcome["status"] == "granted"
+
     # SECURITY: any leftover password credentials on the app are a
     # backdoor — remove them unconditionally. This closes the window
     # opened by the secret-auth era.
@@ -2178,6 +2489,12 @@ def load_existing_app_registration() -> tuple[str, str | CngProvisionerCert, str
 
     Utility scripts use this path so read/status/action commands don't create
     app registrations, add permissions, grant consent, or wait for propagation.
+
+    It needs no Azure CLI and no sign-in: what it returns is the Provisioner's own
+    certificate, and the token request made with it is what tells whether Entra still
+    has the app (:func:`_token_refused`). It used to ask ``az ad app show`` first, which
+    failed on a computer whose only Azure CLI is setup's private copy (not on PATH), and
+    wherever the administrator's Azure CLI sign-in had ended, though nothing here needs it.
     """
     saved_tenant_id = get_state("TENANT_ID")
     tenant_id = os.environ.get("ENTRABOT_TENANT_ID") or saved_tenant_id
@@ -2191,18 +2508,6 @@ def load_existing_app_registration() -> tuple[str, str | CngProvisionerCert, str
         raise ProvisionerBootstrapError(
             "Provisioner state belongs to a different tenant. "
             "Select the checkout and provisioner state for the requested tenant."
-        )
-
-    status = _application_status(client_id)
-    if status == APP_UNKNOWN:
-        raise ProvisionerBootstrapError(
-            f"Could not check whether the Provisioner app {client_id} exists in Entra "
-            "(see the az error above). Check 'az login' and the network, then try again."
-        )
-    if status == APP_NOT_FOUND:
-        raise ProvisionerBootstrapError(
-            "Provisioner app from state was not found in Entra. "
-            "Run: python3 scripts/entra_provisioning.py"
         )
 
     if _uses_cng():
@@ -2332,7 +2637,7 @@ def _acquire_graph_token_cng(tenant_id: str, client_id: str, credential: CngProv
             failure = f"{data['error']}: {description}"
             if data["error"] == "invalid_client" and "AADSTS700027" in description:
                 continue  # the certificate hasn't reached the token endpoint yet
-            raise ProvisionerBootstrapError(f"Provisioner token request failed — {failure}")
+            raise _token_refused(failure, client_id)
 
         token = data.get("access_token")
         if not token:
@@ -2385,17 +2690,39 @@ def get_graph_token(
         client_id=client_id,
         certificate_data=pem_bundle.encode(),
     )
-    return _graph_token_once_cert_is_accepted(certificate_credential)
+    return _graph_token_once_cert_is_accepted(certificate_credential, client_id=client_id)
 
 
-def _graph_token_once_cert_is_accepted(certificate_credential: Any) -> str:
+def _setup_command() -> str:
+    return _WINDOWS_SETUP_COMMAND if sys.platform == "win32" else "./scripts/setup.sh"
+
+
+def _token_refused(failure: str, client_id: str) -> ProvisionerBootstrapError:
+    """The error for a Provisioner token request Entra refused, in words a person can act on.
+
+    AADSTS700016 is Entra saying it has no such app in the tenant. It is how a read path
+    learns that the Provisioner app was deleted, now that it no longer asks the Azure CLI
+    first (:func:`load_existing_app_registration`).
+    """
+    if "AADSTS700016" in failure:
+        return ProvisionerBootstrapError(
+            f"Microsoft Entra has no Provisioner app {client_id} in this tenant (AADSTS700016): "
+            "it was deleted, or this folder's state belongs to another tenant. Run "
+            f"{_setup_command()} to set it up again."
+        )
+    return ProvisionerBootstrapError(f"Provisioner token request failed — {failure}")
+
+
+def _graph_token_once_cert_is_accepted(certificate_credential: Any, *, client_id: str = "") -> str:
     """A Graph token from *certificate_credential*, waiting while Entra does not accept
     the certificate yet.
 
     A certificate registered moments ago is refused with AADSTS700027 until the token
     endpoint has caught up, which took about a minute on a real first run. Without the
     wait, setup's next script stopped with a traceback and worked when run again. Any other
-    failure is raised at once. Same wait as the Windows path (``_acquire_graph_token_cng``).
+    refusal is raised at once, as a :class:`ProvisionerBootstrapError` (the scripts report
+    those in a sentence; anything else would end them with a traceback). Same wait as the
+    Windows path (``_acquire_graph_token_cng``).
     """
     failure = ""
     for attempt in range(_TOKEN_PROPAGATION_ATTEMPTS):
@@ -2409,9 +2736,9 @@ def _graph_token_once_cert_is_accepted(certificate_credential: Any) -> str:
         try:
             return certificate_credential.get_token("https://graph.microsoft.com/.default").token
         except Exception as exc:  # azure-identity's ClientAuthenticationError
+            failure = (str(exc).strip().splitlines() or [type(exc).__name__])[0][:400]
             if "AADSTS700027" not in str(exc):
-                raise
-            failure = str(exc).splitlines()[0][:400]
+                raise _token_refused(failure, client_id) from exc
     raise ProvisionerBootstrapError(
         "Entra did not accept the Provisioner certificate after "
         f"{_TOKEN_PROPAGATION_ATTEMPTS} attempts — {failure}"
@@ -2442,9 +2769,10 @@ def get_existing_graph_token() -> str:
 
 def bootstrap_cli() -> int:
     """Bootstrap the provisioner app and print summary."""
+    make_output_safe()
     try:
         required_values = build_required_permission_values()
-        ensure_app_registration(required_values)
+        ensure_app_registration(required_values, optional_values=optional_permission_values())
         print("")
         print("Provisioner bootstrap complete")
         print(f"  Permissions: {', '.join(required_values)}")

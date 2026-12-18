@@ -29,9 +29,11 @@ import base64
 import ipaddress
 import json
 import os
+import re
 import shlex
 import shutil
 import socket
+import subprocess
 import sys
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass
@@ -490,7 +492,9 @@ TELEMETRY_LICENCE_NOTE = (
 
 
 def _telemetry_flag() -> str:
-    return "-ConfigureA365Observability" if _is_windows() else "--configure-a365-observability"
+    """The flag that switches on Agent 365 integration, telemetry included. The 0.2.0 name
+    (``--configure-a365-observability``) still works; messages name the current one."""
+    return "-ConfigureA365" if _is_windows() else "--configure-a365"
 
 
 def telemetry_token_scope(
@@ -518,7 +522,9 @@ def check_a365_telemetry(
 ) -> Check:
     """Diagnostics: is Agent 365 telemetry switched on, and does Microsoft give the agent a
     token that may write it? Never a failure: telemetry is optional."""
-    remediation = f"Run {_setup_command()} {_telemetry_flag()} to switch it on."
+    remediation = (
+        f"Run {_setup_command()} {_telemetry_flag()} to switch it on (Agent 365 integration)."
+    )
     if not config.a365_observability_enabled:
         return Check(
             name=TELEMETRY_CHECK_NAME,
@@ -554,6 +560,263 @@ def check_a365_telemetry(
             f"If it was set up in the last few minutes, wait and run {_diagnose_command()} "
             f"again. Otherwise {remediation[0].lower()}{remediation[1:]}"
         ),
+    )
+
+
+# ─── Agent 365 registry ──────────────────────────────────────────────────────
+
+REGISTRY_CHECK_NAME = "Agent 365 registry"
+_REGISTRY_SCRIPT = "register_agent_instance.py"
+_REGISTRY_TIMEOUT_SECONDS = 120
+# The lookup's outcome when the script stopped without giving one (a crash, not an answer).
+REGISTRY_CHECK_STOPPED = "check-stopped"
+
+
+def _read_registry_state(state_path: Path) -> tuple[str, bool, str]:
+    """(recorded registration ID, joined an existing agent, why the file could not be read)."""
+    from entrabot.a365.registry import STATE_KEY
+    from entrabot.winsetup.state import JOINED_EXISTING_KEY
+
+    if not state_path.is_file():
+        return "", False, ""
+    try:
+        data = json.loads(state_path.read_text(encoding="utf-8-sig"))
+    except (OSError, ValueError) as exc:
+        return "", False, f"{state_path.name} could not be read ({type(exc).__name__})"
+    if not isinstance(data, dict):
+        return "", False, f"{state_path.name} is not a JSON object"
+    joined = str(data.get(JOINED_EXISTING_KEY) or "") == "true"
+    return str(data.get(STATE_KEY) or "").strip(), joined, ""
+
+
+def _look_up_registration(project_root: Path) -> dict[str, str]:
+    """Ask ``scripts/register_agent_instance.py --check`` (a read with the setup app's token,
+    in a child) whether Graph still has the recorded registration. Never raises."""
+    script = project_root / "scripts" / _REGISTRY_SCRIPT
+    if not script.is_file():
+        return {"outcome": "could-not-check", "reason": f"scripts/{_REGISTRY_SCRIPT} is missing"}
+    try:
+        result = subprocess.run(  # noqa: S603 - the project's own script, by full path
+            [sys.executable, str(script), "--check", "--print-result"],
+            capture_output=True,
+            text=True,
+            cwd=project_root,
+            timeout=_REGISTRY_TIMEOUT_SECONDS,
+            check=False,
+        )
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        return {"outcome": "could-not-check", "reason": f"the check did not finish ({exc})"}
+    for line in reversed(result.stdout.splitlines()):
+        if line.startswith("ENTRABOT_RESULT="):
+            try:
+                data = json.loads(line.removeprefix("ENTRABOT_RESULT="))
+            except ValueError:
+                break
+            if isinstance(data, dict):
+                return {key: str(value or "") for key, value in data.items()}
+            break
+    # No answer: the script stopped before it could give one. What it printed last is the
+    # error itself (for a Python traceback, its last line); the frames above it are for the
+    # person who runs the script, not for a line of the health check.
+    lines = [line.strip() for line in result.stderr.strip().splitlines() if line.strip()]
+    said = lines[-1][-300:] if lines else f"it exited {result.returncode}"
+    reason = f"the check stopped with an error ({said})"
+    return {"outcome": REGISTRY_CHECK_STOPPED, "reason": reason}
+
+
+def _registry_script_command(*args: str) -> str:
+    """How a person runs the registry script on this system, from the project folder."""
+    python = r".venv\Scripts\python.exe" if _is_windows() else ".venv/bin/python"
+    script = rf"scripts\{_REGISTRY_SCRIPT}" if _is_windows() else f"scripts/{_REGISTRY_SCRIPT}"
+    return " ".join([python, script, *args])
+
+
+# A reason that a later try can fix: Microsoft Graph could not be reached, did not answer in
+# time, or answered that it is busy (HTTP 5xx, 429).
+_REGISTRY_TRANSIENT = re.compile(
+    r"could not be reached|did not finish|timed? ?out|HTTP (?:5\d\d|429)\b", re.IGNORECASE
+)
+
+
+def check_a365_registry(
+    state_path: Path, *, look_up: Callable[[Path], dict[str, str]] | None = None
+) -> Check:
+    """Diagnostics: is the agent in the Agent 365 registry? Read from the registration ID the
+    state file records (the registry has no lookup by agent), then confirmed with Microsoft
+    Graph. Never a failure: the registry is optional, part of Agent 365 integration."""
+    remediation = (
+        f"Run {_setup_command()} {_telemetry_flag()} to register it (Agent 365 integration)."
+    )
+    registration_id, joined, unreadable = _read_registry_state(state_path)
+    if unreadable:
+        return Check(REGISTRY_CHECK_NAME, "warn", f"cannot be checked: {unreadable}.")
+    if not registration_id:
+        if joined:
+            return Check(
+                REGISTRY_CHECK_NAME,
+                "skip",
+                "no registration is recorded on this computer. It joined an agent that already "
+                "existed, so another computer may have registered it.",
+            )
+        return Check(REGISTRY_CHECK_NAME, "skip", "not registered.", remediation=remediation)
+    answer = (look_up or _look_up_registration)(state_path.parent)
+    outcome = answer.get("outcome", "")
+    if outcome == "present":
+        return Check(
+            REGISTRY_CHECK_NAME,
+            "pass",
+            f"registered (ID {registration_id}); Microsoft Graph returns it.",
+        )
+    if outcome == "gone":
+        return Check(
+            REGISTRY_CHECK_NAME,
+            "warn",
+            f"this computer records registration {registration_id}, but Microsoft Graph no "
+            "longer has it.",
+            remediation=f"Run {_setup_command()} {_telemetry_flag()} to register the agent again.",
+        )
+    why = answer.get("reason") or outcome or "no answer"
+    if outcome == "permission-missing":
+        why = "the setup app does not hold AgentRegistration.ReadWrite.All"
+        fix = (
+            f"An administrator (Global Administrator or Privileged Role Administrator) runs "
+            f"{_setup_command()} {_telemetry_flag()}, which gives the setup app that permission."
+        )
+    elif outcome == "no-access":
+        fix = f"Run {_diagnose_command()} from the computer that ran setup, or run setup again."
+    elif outcome == REGISTRY_CHECK_STOPPED:
+        fix = f"To see the whole error, run: {_registry_script_command('--check')}"
+    elif _REGISTRY_TRANSIENT.search(why):
+        fix = f"Microsoft Graph did not answer this time. Run {_diagnose_command()} again later."
+    else:
+        fix = f"To see Microsoft Graph's whole answer, run: {_registry_script_command('--check')}"
+    return Check(
+        REGISTRY_CHECK_NAME,
+        "warn",
+        f"recorded as registration {registration_id}, but cannot be checked: {why.rstrip('.')}.",
+        remediation=fix,
+    )
+
+
+# ─── Server containment ──────────────────────────────────────────────────────
+
+CONTAINMENT_CHECK_NAME = "Server containment"
+
+
+def check_containment(state_root: Path | None = None) -> Check:
+    """Is the running server contained, and by what? (``entrabot.sandbox.launch``)"""
+    from entrabot.sandbox.launch import describe_running
+
+    status, detail = describe_running(state_root)
+    remediation = None
+    if status == "warn":
+        remediation = (
+            "Install bubblewrap (bwrap) on Linux; if it is installed but the system refuses "
+            "it, see docs/troubleshooting/containment.md. On macOS check ENTRABOT_CONTAINMENT. "
+            "Windows is not contained yet."
+        )
+    return Check(
+        name=CONTAINMENT_CHECK_NAME, status=status, detail=detail + ".", remediation=remediation
+    )  # type: ignore[arg-type]
+
+
+# ─── The running version ─────────────────────────────────────────────────────
+
+VERSION_CHECK_NAME = "Entrabot version"
+
+
+def check_version() -> Check:
+    """Diagnostics: which Entrabot this is, and whether its checkout is a release. Not being
+    on a release tag is a warning, never a failure."""
+    from entrabot import version
+
+    status, detail = version.release_status()
+    remediation = None
+    if status == "warn":
+        remediation = (
+            "To run a release: git fetch --tags, git checkout vX.Y.Z (the latest on the "
+            "project's Releases page), then run setup again."
+        )
+    return Check(VERSION_CHECK_NAME, status, detail + ".", remediation=remediation)  # type: ignore[arg-type]
+
+
+# ─── The agent's sponsor ─────────────────────────────────────────────────────
+
+SPONSOR_CHECK_NAME = "Agent sponsor"
+
+
+def _fetch_directory_sponsors(config: EntraBotConfig) -> list:
+    from entrabot.identity.sponsors import fetch_agent_identity_sponsors
+
+    return fetch_agent_identity_sponsors(config, user_token_provider=acquire_agent_user_token)
+
+
+def check_agent_sponsor(
+    config: EntraBotConfig, *, fetch: Callable[[EntraBotConfig], list] | None = None
+) -> Check:
+    """Diagnostics: does .env name the sponsor the directory lists, and can the agent read
+    its sponsors' records? The server trusts the directory (the Agent Identity's
+    ``sponsors``); .env's sponsor fields are used only when the directory can't be read."""
+    if not config.agent_object_id:
+        return Check(SPONSOR_CHECK_NAME, "skip", "no Agent Identity is configured.")
+    env_ids = {
+        value.strip().lower()
+        for value in (config.human_user_id, *config.human_user_ids)
+        if value and value.strip()
+    }
+    env_addresses = {
+        value.strip().lower()
+        for value in (config.human_upn, *config.human_upns, *config.human_user_mails)
+        if value and value.strip()
+    }
+    try:
+        sponsors = (fetch or _fetch_directory_sponsors)(config)
+    except Exception as exc:  # noqa: BLE001 - reported, never raised: this only looks
+        return Check(
+            SPONSOR_CHECK_NAME,
+            "warn",
+            f"could not read the Agent Identity's sponsors ({type(exc).__name__}: {exc})"[:300]
+            + ".",
+            remediation=f"Run {_diagnose_command()} again; if it persists, check the agent "
+            "in the Microsoft Entra admin center.",
+        )
+    directory_ids = {sponsor.user_id.strip().lower() for sponsor in sponsors}
+    directory_addresses: set[str] = set()
+    for sponsor in sponsors:
+        directory_addresses |= sponsor.email_identifiers()
+    unreadable = [sponsor for sponsor in sponsors if not sponsor.email_identifiers()]
+    count = f"{len(sponsors)} sponsor{'s' if len(sponsors) != 1 else ''}"
+    named_elsewhere = bool(env_ids and not env_ids & directory_ids) or bool(
+        env_addresses and directory_addresses and not env_addresses & directory_addresses
+    )
+    if named_elsewhere:
+        return Check(
+            SPONSOR_CHECK_NAME,
+            "warn",
+            f".env names a sponsor who is not among the Agent Identity's {count} in the "
+            "directory. The server checks senders and recipients against the directory; "
+            ".env's sponsor would get the daily summary if the directory couldn't be read.",
+            remediation="Make ENTRABOT_HUMAN_USER_ID, ENTRABOT_HUMAN_UPN and "
+            "ENTRABOT_HUMAN_USER_MAILS in .env name the directory's sponsor, or change the "
+            "agent's sponsors in the Microsoft Entra admin center.",
+        )
+    if unreadable:
+        return Check(
+            SPONSOR_CHECK_NAME,
+            "warn",
+            f"the directory lists {count}, but the agent cannot read the user record of "
+            f"{len(unreadable)}, so their addresses are unknown: they are matched by user ID "
+            "only, mail to them passes the recipient policy only as a home-tenant address, "
+            "and the daily summary uses .env's sponsor address instead.",
+            remediation=f"Run {_setup_command()} again: it grants the agent's Microsoft Graph "
+            "permissions, which let it read user records (setup before 0.2.0 could write them "
+            f"onto another resource's grant instead). Then run {_diagnose_command()} again.",
+        )
+    return Check(
+        SPONSOR_CHECK_NAME,
+        "pass",
+        f"the directory lists {count}"
+        + ("; .env names one of them." if env_ids or env_addresses else "."),
     )
 
 
@@ -1080,7 +1343,7 @@ def run_diagnostics(
     ``expected_binary`` is the MCP server setup installed; see
     :func:`default_expected_binary`.
     """
-    checks: list[Check] = []
+    checks: list[Check] = [check_version()]
     checks.append(check_state_file(state_path))
     old_setup_keys = check_old_setup_keys(state_path)
     if old_setup_keys is not None:
@@ -1099,7 +1362,10 @@ def run_diagnostics(
         work_iq = check_work_iq_tokens(config, work_iq_manifest)
         if work_iq is not None:
             checks.append(work_iq)
+    checks.append(check_agent_sponsor(config))
     checks.append(check_a365_telemetry(config))
+    checks.append(check_a365_registry(state_path))
+    checks.append(check_containment())
     return checks
 
 
@@ -1137,7 +1403,13 @@ def overall_exit_code(checks: Iterable[Check]) -> int:
 
 __all__ = [
     "Check",
+    "REGISTRY_CHECK_NAME",
+    "SPONSOR_CHECK_NAME",
     "TELEMETRY_CHECK_NAME",
+    "VERSION_CHECK_NAME",
+    "check_agent_sponsor",
+    "check_version",
+    "check_a365_registry",
     "check_a365_telemetry",
     "telemetry_token_scope",
     "COPILOT_CAPABLE_SKUS",

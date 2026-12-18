@@ -1,0 +1,40 @@
+name: Task
+description: Track standalone work, a design review or one independently reviewable implementation slice.
+type: Task
+body:
+  - type: markdown
+    attributes:
+      value: |
+        For suspected vulnerabilities, follow [SECURITY.md](https://github.com/microsoft/entrabot/blob/main/SECURITY.md) instead. Do not include secrets or private data.
+        For Feature work, use **Create sub-issue** or **Add existing issue** on the parent. A text reference does not set the parent or assignee.
+  - type: dropdown
+    id: kind
+    attributes:
+      label: Kind of work
+      options:
+        - Standalone
+        - Design review
+        - Implementation slice
+    validations:
+      required: true
+  - type: input
+    id: owner
+    attributes:
+      label: Task owner
+      description: Who will do the work? Assign the human or agent in GitHub.
+    validations:
+      required: true
+  - type: textarea
+    id: scope
+    attributes:
+      label: Scope and dependencies
+      description: Describe one deliverable. Link the parent Feature, design, approval and prerequisite PRs where applicable.
+    validations:
+      required: true
+  - type: textarea
+    id: acceptance
+    attributes:
+      label: Acceptance criteria
+      description: What evidence completes this Task? For review, record the human decision and revision. For implementation, include tests and docs.
+    validations:
+      required: true

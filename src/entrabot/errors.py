@@ -274,6 +274,51 @@ class MissingPlaceholderError(EntraBotError):
         )
 
 
+class PollingLoopDetectedError(EntraBotError):
+    """A read/watch MCP tool was polled repeatedly like a DIY host-scheduled loop.
+
+    Channel-discipline rule (prompts/anatomy/channel-discipline.md): never
+    build a host-scheduled polling loop (/every, /loop, manage_schedule,
+    cron, or repeated read/watch calls) to listen for Teams messages — each
+    tick burns a full model turn. On non-channel-push hosts (Copilot CLI,
+    Codex, etc.), use ``wait_for_sponsor_dm`` instead (zero idle tokens,
+    server-side poll). On channel-push hosts (Claude Code), end the turn
+    and let ``notifications/claude/channel`` deliver replies.
+    """
+
+    def __init__(
+        self,
+        tool_name: str,
+        call_count: int,
+        window_seconds: int,
+        *,
+        has_channel_push: bool,
+    ) -> None:
+        self.tool_name = tool_name
+        self.call_count = call_count
+        self.window_seconds = window_seconds
+        self.has_channel_push = has_channel_push
+        if has_channel_push:
+            remediation = (
+                "Stop any /every, /loop, manage_schedule, or recurring poll immediately "
+                "and end your turn — Claude Code delivers inbound Teams messages via "
+                "notifications/claude/channel without polling."
+            )
+        else:
+            remediation = (
+                "Stop any /every, /loop, manage_schedule, or recurring poll immediately "
+                "(each tick burns a full model turn) and call wait_for_sponsor_dm "
+                "instead — it sleeps server-side with zero idle token burn and returns "
+                "as soon as a sponsor DMs. After sending a DM, send_teams_message "
+                "auto-waits for the reply on its own."
+            )
+        super().__init__(
+            f"Refusing repeated {tool_name!r} call ({call_count} consecutive "
+            f"polling-shaped calls within {window_seconds}s). {remediation} "
+            f"Operator bypass: set ENTRABOT_SKIP_POLLING_LOOP_CHECK=true."
+        )
+
+
 class UnsupportedReadFormatError(FilesError):
     """``read_file`` was called on a file extension it does not support."""
 

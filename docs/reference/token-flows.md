@@ -74,6 +74,8 @@ The resulting token has:
 
 For Azure Blob Storage, Hops 1 and 2 are unchanged and Hop 3 uses `scope=https://storage.azure.com/.default` through `acquire_agent_user_storage_token()`.
 
+Any other API that accepts Entra access tokens works the same way: Hop 3 asks for `scope=api://<its application ID>/.default` once an administrator has granted the agent its scope. See [Calling other APIs as the agent](../guides/other-apis.md).
+
 ## Consent records
 
 Entrabot grants delegated scopes with `POST /v1.0/oauth2PermissionGrants`:
@@ -95,7 +97,7 @@ The example above includes `startTime` because some tenants reject the grant wit
 
 The MCP server uses two layers:
 
-1. `_ensure_valid_token()` refreshes eagerly once the token is within 5 minutes of its 60-minute expiry (a 55-minute threshold).
+1. `_ensure_valid_token()` refreshes eagerly once the token is older than `ENTRABOT_TOKEN_MAX_AGE_SECONDS` (default 600 seconds, at most 3300), which bounds how long a disabled agent keeps acting.
 2. `_with_token_retry()` retries once after a Graph 401.
 
 Tokens and assertions must never be logged. Failures surface as typed errors that identify the failed hop without exposing token material.

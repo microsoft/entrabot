@@ -188,6 +188,119 @@ same email as an upgraded one.
 
 See [Poll state](../architecture/storage-and-memory.md#poll-state).
 
+## Upgrading to a new release
+
+Entrabot is released as tags; the latest release is on
+<https://github.com/microsoft/entrabot/releases/latest>. `main` is development and may be
+ahead of it. To move an existing install to a release, in the Entrabot folder:
+
+=== "macOS or Linux"
+
+    ```bash
+    git fetch --tags
+    git checkout v0.3.1
+    ./scripts/setup.sh
+    ```
+
+=== "Windows"
+
+    ```bat
+    git fetch --tags
+    git checkout v0.3.1
+    scripts\setup-windows.cmd
+    ```
+
+Setup continues with the existing agent and reinstalls Entrabot's packages when they changed.
+Then do the [post-upgrade verification](#post-upgrade-verification). Git prints a note about a
+"detached HEAD" after the checkout: that is normal for a release tag, not an error. The
+"Entrabot version" check in `--diagnose` and the status report says which release is running.
+
+Read the section below for the release you are moving to before restarting the agent.
+
+**If the folder has local changes.** Your `.env`, `.mcp.json`, `.entrabot-state.json` and
+`ToolingManifest.json` are not tracked by git, so the checkout keeps them. For files you
+changed yourself, `git status` lists them, and `git checkout` stops if the release changes one
+of them. To keep your edits, put them aside first and reapply them after:
+
+```bash
+git stash push -m "my Entrabot changes"
+git checkout v0.3.1
+git stash pop
+```
+
+`git stash pop` stops on a conflict and keeps the stash until you resolve it. To discard your
+edits instead, `git restore <file>` before the checkout. If you have commits of your own,
+keep them on a branch (`git switch -c my-changes` before the checkout) and merge the release
+into it instead of checking the tag out.
+
+**If you installed from a ZIP.** A ZIP has no git history to update. Clone the release into a
+new folder as in the getting-started guide, copy `.env` and `.entrabot-state.json` from the old
+folder into it, and run setup in the new folder. Start the agent from the new folder from then
+on.
+
+## Upgrading to 0.3.1
+
+0.3.1 fixes two bugs in 0.3.0's scripts. There is no new setting and no new question, and
+nothing to run again unless one of the bugs affected you:
+
+- **`revoke_consent.py` changes only the grant on one resource**: the one on Microsoft Graph,
+  or the one the new `--resource-app-id` names. In 0.3.0 it took the first grant Microsoft
+  Graph listed, whichever resource it was on, so `--all` could delete the agent's Azure
+  Storage grant instead of its Microsoft Graph one. If you ran it on 0.3.0,
+  [`show_permissions.py`](../reference/scripts/operations/show-permissions-py.md) lists the
+  grants the agent still holds, and
+  [`grant_consent.py`](../reference/scripts/auth-and-certs/grant-consent-py.md) gives back
+  one it lost.
+- **The scripts in `scripts/` find setup's private Azure CLI.** On a computer whose only Azure
+  CLI is the private copy setup installs, 0.3.0's scripts stopped with `FileNotFoundError`
+  naming `az`, and the "Agent 365 registry" line of `--diagnose` showed the end of that
+  error. In 0.3.1 the scripts that read with the setup app's token need no Azure CLI, and the
+  ones that need it find the private copy without it being on your `PATH`. See
+  [A script in `scripts/` cannot find `az`](macos-linux.md#a-script-in-scripts-cannot-find-az).
+
+Restart the MCP host after upgrading, as for any release.
+
+## Upgrading to 0.3.0
+
+The changes are in setup and teardown:
+
+- **One question for Agent 365.** Setup asks "Switch on Agent 365 integration?" instead of
+  "Switch on Agent 365 telemetry?". Yes switches telemetry on as before and also registers the
+  agent in the Agent 365 registry, which gives the setup app the Microsoft Graph permission
+  `AgentRegistration.ReadWrite.All`. The flag is `--configure-a365` (`-ConfigureA365` on
+  Windows); 0.2.0's `--configure-a365-observability` and `-ConfigureA365Observability` still
+  work and now mean the same.
+- **One registration per agent.** A computer that joined its agent with 0.2.0's setup has no
+  record that it joined, so setup there cannot tell it from the computer that created the
+  agent, and a yes registers the agent from it as well. If another computer has registered
+  the agent already, record that registration on this one before running setup with a yes:
+  `register_agent_instance.py --registration-id <ID> --apply`, with the ID the other
+  computer's `--diagnose` shows. Setup then updates that registration instead of making a
+  second one. See
+  [Telemetry and the Agent 365 registry](../platform-docs/microsoft-agent-365.md#telemetry-and-the-agent-365-registry).
+- **Teardown with `--delete-agent`** (`-DeleteAgent`) also deletes the agent's registration
+  when this computer recorded one.
+
+Restart the MCP host after upgrading, as for any release.
+
+## Upgrading to 0.2.0
+
+Three behaviour changes take effect with no setting:
+
+- **Containment.** On macOS, and on Linux with `bwrap`, the MCP server now runs in a sandbox.
+  Anything it needs outside its repository and state, or any host other than Microsoft's, is
+  refused. Check with `./status.sh` ("Server containment") and see
+  [Process Containment](../guides/containment.md). `ENTRABOT_CONTAINMENT=off` restores the
+  old behaviour.
+- **Recipient policy.** `send_email`, `create_chat`, `add_teams_member`, `share_file` and the
+  daily summary now refuse addresses outside the agent's sponsors, the requesting chat and the
+  home tenant. List outside partners in `ENTRABOT_OUTBOUND_ALLOW`.
+- **Audit before sending.** `send_teams_message`, `send_card`, `post_thinking_placeholder` and
+  `create_chat` now refuse to act when the audit log can't be written.
+
+Restart the MCP host after upgrading: a server started by an older version is reported as not
+contained until it restarts.
+
 ## Post-upgrade verification
 
 After pulling an upgrade:

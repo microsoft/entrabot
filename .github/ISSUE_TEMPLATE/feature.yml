@@ -1,0 +1,37 @@
+name: Feature proposal
+description: Define the outcome for a significant change and track its design and implementation.
+type: Feature
+body:
+  - type: markdown
+    attributes:
+      value: |
+        For suspected vulnerabilities, follow [SECURITY.md](https://github.com/microsoft/entrabot/blob/main/SECURITY.md) instead. Use fictional examples, not secrets or private data.
+        After filing, add a design review Task as a sub-issue. Get [human approval](https://github.com/microsoft/entrabot/blob/main/designs/PROCESS.md) before implementation.
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem and desired outcome
+      description: Who needs this, what happens today and what should change?
+    validations:
+      required: true
+  - type: textarea
+    id: scope
+    attributes:
+      label: Scope
+      description: What belongs in this change? What is out of scope?
+    validations:
+      required: true
+  - type: input
+    id: owner
+    attributes:
+      label: Feature owner
+      description: Name the responsible contributor, or say unassigned if seeking a maintainer.
+    validations:
+      required: true
+  - type: textarea
+    id: acceptance
+    attributes:
+      label: Acceptance criteria
+      description: Describe observable outcomes, documentation and verification required to close the Feature. Track individual deliverables as Task sub-issues.
+    validations:
+      required: true

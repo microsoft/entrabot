@@ -42,5 +42,5 @@ Bot mode was the only path that did Teams I/O **without** a Graph token (it wrot
 ## References
 
 - The original design (now removed): `DESIGN-teams-bot-gateway.md` — see git history.
-- `docs/platform-learnings/microsoft-agent-365.md` — the managed AI-teammate that supersedes this.
-- `docs/platform-learnings/teams-bot-framework.md` — retained research on the Bot Framework platform itself.
+- [Microsoft Agent 365](../../docs/platform-docs/microsoft-agent-365.md) — the managed AI-teammate that supersedes this.
+- [Teams Bot Framework](../research/teams-bot-framework.md) — retained research on the Bot Framework platform itself.
