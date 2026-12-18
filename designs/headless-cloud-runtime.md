@@ -1,5 +1,8 @@
 # Headless and cloud operation: assessment and a first slice
 
+> **State:** Under review
+> Proposed in [#161](https://github.com/microsoft/entrabot/pull/161). There is no Feature or design Task yet and no human decision. A PR, open or merged, is not approval.
+
 **Status:** proposal, for the owner to decide. Nothing here is implemented.
 **Date:** 2026-11-14. Assessed on `ws4/headless-design` (which carries PR #122's harness,
 merged onto `main`, plus workstreams 1 and 3).
