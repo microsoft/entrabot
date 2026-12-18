@@ -1,5 +1,8 @@
 # Public Documentation Redesign
 
+> **State:** Shipped
+> Implemented in [#109](https://github.com/microsoft/entrabot/pull/109). [MkDocs](../mkdocs.yml) and the [site tests](../tests/docs/) define the current rules. Design records have since moved from `engineering-history/` to [`designs/`](README.md); they still stay out of the published site.
+
 **Status:** Approved design
 **Date:** 2026-07-10
 **Scope:** Rebuild the published MkDocs site around shipped Entrabot functionality.

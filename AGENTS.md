@@ -230,11 +230,13 @@ cognition rules, and degraded-mode flags in a single packet.
 
 ## Active Work
 
-See [active designs](designs/README.md) for owners and pending decisions.
-Use [GitHub issues](https://github.com/microsoft/entrabot/issues) for tasks and
-deferrals, [status](docs/project/status.md) for current behavior and limits,
-and [engineering history](engineering-history/README.md) for rationale. Archived
-plans and prompts are evidence, not instructions.
+See the [design index](designs/README.md) for every design and its state:
+in flight (with owners and pending decisions), proposed, shipped and not
+pursued. Use [GitHub issues](https://github.com/microsoft/entrabot/issues) for
+tasks and deferrals, [status](docs/project/status.md) for current behavior and
+limits, and [engineering history](engineering-history/README.md) for the older
+numbered decisions, learnings and research. A shipped or unapproved design is
+a record of what was decided, not instructions.
 
 ## Memory types
 
@@ -345,6 +347,7 @@ powershell -ExecutionPolicy Bypass -File scripts\teardown-windows.ps1
 - `src/entrabot/tools/teams.py`: Three-hop token flow + Teams Graph API (send, read, filter, chat creation, add members cross-tenant)
 - `src/entrabot/mcp_server.py`: FastMCP server — Teams tools + 2 authenticated session types + background poll + channel push + token refresh (generic instructions — personality in persona-sati)
 - `src/entrabot/config.py`: `ENTRABOT_MODE` (auto/delegated/agent_user — validated, not currently consumed by `_init_auth`) + all env config
-- [Architecture decisions](engineering-history/decisions/README.md): index new numbered ADRs here and retain superseded decisions outside the published site
+- [Designs](designs/README.md): every design in every state; a design stays after it ships and is the decision record
+- [Architecture decisions](engineering-history/decisions/README.md): ADRs 001 to 006, a closed series kept outside the published site
 - `engineering-history/research/hard-won-learnings.md` — READ THIS before making changes
 - `engineering-history/investigations/mcp-disconnect-investigation.md`: historical, resolved MCP-disconnect dossier — retained for prior diagnostic context

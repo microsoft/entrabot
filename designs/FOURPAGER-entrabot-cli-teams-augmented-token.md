@@ -1,7 +1,7 @@
 # Augmenting Delegated Tokens for AI Agent Identity in Teams
 
-> **Historical platform proposal.** The proposed claims and Teams rendering
-> are not a description of [Entrabot's authentication paths](../../docs/architecture/identity-and-token-flow.md).
+> **State:** Not pursued
+> A proposal to platform teams, with no Entrabot work tracked against it. The proposed claims and Teams rendering are not a description of [Entrabot's authentication paths](../docs/architecture/identity-and-token-flow.md).
 
 **A four-page proposal**
 **From:** the user (Identity), with input from the Identity Division agent-identity engineering team

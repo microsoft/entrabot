@@ -1,8 +1,9 @@
 """Public docs must never contain historical-artifact filenames.
 
 Plans, specs, designs, and other point-in-time artifacts belong under
-engineering-history/, not docs/. This test fails loudly (naming every
-offending file) as long as any prefixed file remains under docs/.
+designs/ (or engineering-history/ for research and investigations), not
+docs/. This test fails loudly (naming every offending file) as long as any
+prefixed file remains under docs/.
 """
 
 from pathlib import Path
@@ -17,6 +18,6 @@ def test_no_forbidden_prefixes_under_docs():
         if Path(path).name.startswith(FORBIDDEN_PREFIXES)
     ]
     assert offenders == [], (
-        "Historical-artifact files must move to engineering-history/, "
+        "Historical-artifact files must move to designs/ or engineering-history/, "
         f"not live under docs/: {sorted(offenders)}"
     )

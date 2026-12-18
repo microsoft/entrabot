@@ -1,8 +1,9 @@
 # Architecture Decision Records
 
-Record durable choices here, not implementation checklists. Follow the
-[contributor workflow](../../designs/PROCESS.md). Link each new record below
-with its status and rationale. Keep superseded records and link both directions.
+These numbered decisions predate the [contributor workflow](../../designs/PROCESS.md).
+The series is closed: a new decision is recorded in its design, in
+[`designs/`](../../designs/README.md). Keep these records, including the
+superseded ones. When a design replaces one, link both directions.
 
 | # | Decision | Status | Summary |
 |---|----------|--------|---------|
@@ -15,4 +16,5 @@ with its status and rationale. Keep superseded records and link both directions.
 > **Note on numbering.** ADR 004 was reserved during planning but never landed as a separate decision — its scope was folded into ADR 005 Phase 5. The number is kept out of circulation to avoid confusion.
 
 007 appears in [an unmerged proposal](https://github.com/microsoft/entrabot/pull/86),
-not as an accepted record on `main`. Avoid that number while unresolved.
+not as an accepted record on `main`. If that work continues, its decision
+belongs in the [MXC design](../../designs/DESIGN-mxc-sandbox.md).

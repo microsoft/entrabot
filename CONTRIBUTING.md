@@ -19,7 +19,7 @@ instructions when prompted.
 ## Development workflow
 
 Follow the [contributor workflow](designs/PROCESS.md) and check the
-[active designs](designs/README.md). Every substantive PR needs a
+[design index](designs/README.md), which lists every design, shipped ones included. Every substantive PR needs a
 [GitHub issue](https://github.com/microsoft/entrabot/issues/new/choose).
 Trivial edits such as typos are exempt. A standalone fix or documentation
 change needs one Bug or Task, not a design. Significant changes need a

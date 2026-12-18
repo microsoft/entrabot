@@ -39,23 +39,36 @@ to a human or agent. Use GitHub's
 mentioning the parent in text alone does not create it.
 
 Read the [repository rules and topic-specific references](../AGENTS.md),
-check current behavior and look for related issues, PRs and
-[architecture decision records (ADRs)](../engineering-history/decisions/README.md).
+check current behavior and look for related issues, PRs,
+[designs](README.md) and [earlier numbered decisions](../engineering-history/decisions/README.md).
 If the scope is unclear, ask a maintainer before coding.
 
 ## 2. Review one design per Feature
 
 Open a design PR with one short `designs/<feature-number>-<topic>.md`
-and a row in the [active index](README.md). Use the parent number, not the Task number.
-Link the Feature and design both ways. The index lists **only** designs under
-review, approved or being built. Keep each row current: link the design,
-issue and relevant PRs, name the owner, give the state and identify the next
-decision. Update the row and design together at each transition.
+and a row under **In flight** in the [design index](README.md). Use the parent
+number, not the Task number. Link the Feature and design both ways. The index
+lists every design in every state, and a design stays in `designs/` after it
+ships. Keep each row current: link the design, issue and relevant PRs, name
+the owner, give the state and identify the next decision. Update the row and
+the design's **State** line together at each transition;
+`tests/docs/test_design_index.py` fails when they disagree.
+
+| State | Meaning |
+|---|---|
+| Under review | The design PR is open and no human has decided. |
+| Approved | A human maintainer approved this revision. Implementation has not started. |
+| Being built | Implementation Tasks are open. |
+| Shipped | The Feature's acceptance criteria are met. Use **Partly shipped** when part was built and the rest is not planned. |
+| Not pursued | Withdrawn, rejected or superseded. Say which, and link the successor. |
+| Draft | Written before this workflow and never reviewed. New designs do not use it. |
 
 ```markdown
 # <Change>
-Feature: <link> | Design Task: <link> | Owner: <name> | State: Under review
-Approval: Pending (replace with human approver, date and decision link)
+
+> **State:** Under review
+> Feature: <link> | Design Task: <link> | Owner: <name>
+> Approval: Pending (replace with human approver, date and decision link)
 
 ## Problem and scope
 Who needs this, why now, and what is out of scope?
@@ -123,19 +136,26 @@ Use `Refs` until the PR targeting `main` can close each completed Task.
 Close the parent Feature only after all its acceptance criteria are met,
 including documentation and verification. Record the evidence on the Feature.
 
-For enduring architectural choices, add
-`engineering-history/decisions/NNN-short-name.md` and update
-the ADR index with a link, status and one-line reason.
-Include context, date, deciders, decision, alternatives, consequences and
-links. Never reuse reserved numbers. Keep superseded ADRs and link both ways.
+When work ships, keep the design. Set its state to **Shipped**, say which PRs
+or release delivered it, what was left out and where current behavior is
+documented, and move its row to **Shipped** in the index. Do not rewrite the
+body to match later code: the public docs describe current behavior, and the
+design records what was decided and why.
 
-When work ships or stops, link the last design revision by commit from the
-Feature, then remove the temporary design and index row together.
-For paused or unbuilt changes, record why, what remains and when to
+When work stops, set **Not pursued**. Record why, what remains and when to
 reconsider. Link duplicates and superseded proposals to their successors.
-Keep deferred work in issues, not in the active index.
+Keep deferred work in issues, not in the design.
+
+The design is the decision record. Make sure it gives the context, date,
+deciders, decision, alternatives and consequences. The
+[numbered decisions](../engineering-history/decisions/README.md) 001 to 006
+predate this workflow and that series is closed. When a design replaces one of
+them, link both ways.
 
 Before pruning stale material, check code, tests, history, issues, PRs and incoming links.
+Remove a design only if it duplicates another or was never more than a task
+list, and list it under [retired drafts](../engineering-history/README.md#retired-drafts)
+with a link to its last revision.
 Preserve unique research and migration evidence, all ADRs and the
 [append-only learnings](../engineering-history/research/hard-won-learnings.md).
 Repair references and preserve public URL redirects in [MkDocs](../mkdocs.yml).

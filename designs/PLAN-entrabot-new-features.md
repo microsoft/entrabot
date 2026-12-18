@@ -1,8 +1,7 @@
 # PLAN: Entrabot New Features — Master Plan
 
-> **Historical comparison.** The external-content boundary shipped in
-> [#100](https://github.com/microsoft/entrabot/pull/100). The other proposals
-> are not an approved sequence. See [issue links and current context](../README.md).
+> **State:** Draft
+> Feature 1 shipped in [#100](https://github.com/microsoft/entrabot/pull/100) ([its design](PLAN-xpia-content-wrapping.md)). Features 2, 3, 4 and 6 are tracked in [#112](https://github.com/microsoft/entrabot/issues/112), [#113](https://github.com/microsoft/entrabot/issues/113), [#114](https://github.com/microsoft/entrabot/issues/114) and [#115](https://github.com/microsoft/entrabot/issues/115); Feature 5 has no issue. None is approved, and the order below is not a schedule.
 
 Status: **Draft** — 2026-07-09
 Owner: the sponsor + entrabot agent
@@ -26,7 +25,7 @@ Six features, grouped by priority.
 
 These have small-to-medium effort, close real gaps we can name today, and unblock nothing downstream (safe to ship first).
 
-- **Feature 1: XPIA content wrapping at the tool boundary** — mechanical injection defense. See [security boundaries](../../docs/architecture/security-boundaries.md).
+- **Feature 1: XPIA content wrapping at the tool boundary** — mechanical injection defense. See [security boundaries](../docs/architecture/security-boundaries.md).
 - **Feature 2: SKILL.md skills layer with `/skill` invocation** — user- and agent-invocable workflow recipes. See the [skills proposal](PLAN-skills-layer.md).
 
 ### Strategic Medium-Term Features
@@ -59,7 +58,7 @@ Lower priority — either not yet needed or pattern-only steals.
 
 **Rough effort:** small. New module `src/entrabot/security/xpia.py`, ~5 tool-return call-site changes, ~15 tests including escape-on-collision fuzz and idempotency (double-wrap is a no-op).
 
-**Original plan:** [XPIA content wrapping](https://github.com/microsoft/entrabot/blob/126eced995c6d372da2fa2967bf06a07a1f2ef3c/engineering-history/plans/PLAN-xpia-content-wrapping.md).
+**Original plan:** [XPIA content wrapping](PLAN-xpia-content-wrapping.md).
 
 ### Feature 2 — SKILL.md skills layer
 
@@ -220,10 +219,10 @@ Each feature ships as its own PR against `main`, with plan-doc-first, TDD, and s
 
 ## References
 
-- Feature 1: [Security boundaries](../../docs/architecture/security-boundaries.md)
+- Feature 1: [Security boundaries](../docs/architecture/security-boundaries.md)
 - Feature 2: [Skills layer](PLAN-skills-layer.md)
 - Adjacent work: [UPN matching](https://github.com/microsoft/entrabot/pull/98) (Learning #69, shipped 2026-07-09).
 - Existing security posture: `prompts/anatomy/security.md`.
 - Existing channel discipline: `prompts/anatomy/channel-discipline.md`.
-- Existing wait pattern (to be unified in Feature 3): Learning #54 in [hard-won learnings](../research/hard-won-learnings.md).
+- Existing wait pattern (to be unified in Feature 3): Learning #54 in [hard-won learnings](../engineering-history/research/hard-won-learnings.md).
 - Existing untrusted-content precedent: Learning #67 (MCP tool args are attacker-controllable — same principle applies to tool *returns*).

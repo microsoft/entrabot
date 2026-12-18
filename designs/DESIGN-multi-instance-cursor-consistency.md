@@ -1,5 +1,8 @@
 # DESIGN — Multi-Instance Cursor Consistency (fleet-safe Teams channel poll)
 
+> **State:** Shipped
+> Landed in [#97](https://github.com/microsoft/entrabot/pull/97) and [#142](https://github.com/microsoft/entrabot/pull/142). Current behavior: [messaging and delivery](../docs/architecture/messaging-and-delivery.md).
+
 > **Status:** Shipped. F1, F2, F4, F5, and per-message cloud idempotency are
 > implemented + tested (branch `fix/fleet-safe-cursor`). F3 (cloud-authoritative
 > `watched_chats`) shipped later, along with a fleet-safe email cursor (branch
@@ -7,7 +10,7 @@
 > existing process singleton (`src/entrabot/singleton.py`); orphan cleanup is
 > tracked separately. Problem confirmed in production 2026-07-02.
 > **Owner:** unassigned (handed off for implementation).
-> **Related:** [ADR-005](../decisions/005-cloud-hosted-memory.md).
+> **Related:** [ADR-005](../engineering-history/decisions/005-cloud-hosted-memory.md).
 > References below to `TODOS.md` describe the retired backlog. See
 > [GitHub issues](https://github.com/microsoft/entrabot/issues) for current tracking.
 

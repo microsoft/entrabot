@@ -60,7 +60,7 @@
 ### Documentation and operations
 
 - Public site with nine task-oriented sections and source-audited references for all registered MCP tools and the supported operator commands. What has and hasn't been run for real is in the [Verification Record](verification.md).
-- Legacy URLs redirect to current pages; plans, specs, investigations, and research are retained only under non-published `engineering-history/`.
+- Legacy URLs redirect to current pages; designs are kept under non-published `designs/`, and earlier decisions, investigations, and research under non-published `engineering-history/`.
 
 ## Active development
 

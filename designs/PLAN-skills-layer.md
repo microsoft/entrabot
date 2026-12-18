@@ -1,5 +1,8 @@
 # PLAN: SKILL.md Skills Layer
 
+> **State:** Draft
+> Tracked in [#112](https://github.com/microsoft/entrabot/issues/112). Not reviewed or approved.
+
 Status: **Draft** — 2026-07-09
 Owner: the sponsor + entrabot agent
 Parent: [Feature 2](PLAN-entrabot-new-features.md). Historical proposal; see [#112](https://github.com/microsoft/entrabot/issues/112) for tracking.
@@ -183,13 +186,13 @@ Tests:
 
 Docs:
 
-- `engineering-history/plans/PLAN-skills-layer.md` — this doc.
+- `designs/PLAN-skills-layer.md` — this doc.
 - `first-party-skills/README.md` — new; how to add a bundled skill.
 - `first-party-skills/example-status-report/SKILL.md` — one example skill shipped in-repo for testing + docs.
 - `CLAUDE.md` — add a paragraph under "Current Runtime Model" mentioning skills.
 - `AGENTS.md` — same.
-- [Hard-won learnings](../research/hard-won-learnings.md) — proposed topic: "Skills Are Additive Prompt Context, Not Rule Overrides".
-- [GitHub issues](https://github.com/microsoft/entrabot/issues) and [status](../../docs/project/status.md).
+- [Hard-won learnings](../engineering-history/research/hard-won-learnings.md) — proposed topic: "Skills Are Additive Prompt Context, Not Rule Overrides".
+- [GitHub issues](https://github.com/microsoft/entrabot/issues) and [status](../docs/project/status.md).
 
 ## Test plan
 
@@ -237,6 +240,6 @@ Per TDD:
 ## References
 
 - [Master plan](PLAN-entrabot-new-features.md) — parent plan (Feature 2).
-- [Security boundaries](../../docs/architecture/security-boundaries.md) — Feature 1; skill activation would reuse its envelope primitive.
+- [Security boundaries](../docs/architecture/security-boundaries.md) — Feature 1; skill activation would reuse its envelope primitive.
 - `prompts/anatomy/*.md` — where the body prompt lives; skills sit alongside it, not inside it.
 - Persona-sati's `list_memory_files` + memory-catalog model — same shape of filesystem-scan-with-frontmatter, cross-pollinated design.
