@@ -1,7 +1,8 @@
 # DESIGN: MXC Execution-Container Integration (`entrabot/sandbox/`)
 
-> **State:** Being built
-> Feature [#84](https://github.com/microsoft/entrabot/issues/84), tasks [#92](https://github.com/microsoft/entrabot/issues/92), [#93](https://github.com/microsoft/entrabot/issues/93) and [#94](https://github.com/microsoft/entrabot/issues/94), implementation [#86](https://github.com/microsoft/entrabot/pull/86). Phase 1 was approved before the [contributor workflow](PROCESS.md) existed. #86 has not changed since 2026-07-10 and conflicts with `main`, so the owner needs to confirm whether this continues or is withdrawn. It covers the opt-in `run_code` tool, not the [containment launcher](../docs/guides/containment.md) on `main`.
+> **State:** Under review
+> Feature: [#84](https://github.com/microsoft/entrabot/issues/84) | Design Task: [#202](https://github.com/microsoft/entrabot/issues/202) | Owner: brandwe
+> Approval: Pending. Phase 1 was approved to build in June 2026, before the [contributor workflow](PROCESS.md). It returned to review on 2026-12-18 because the code it assumed has changed: the `sandbox` package it names now holds the [containment launcher](../docs/guides/containment.md), and the implementation, [#86](https://github.com/microsoft/entrabot/pull/86), has not changed since 2026-07-10. Tasks [#92](https://github.com/microsoft/entrabot/issues/92), [#93](https://github.com/microsoft/entrabot/issues/93) and [#94](https://github.com/microsoft/entrabot/issues/94) describe that implementation. This design covers the opt-in `run_code` tool.
 
 **Date:** 2026-06-08
 **Status:** Planned (engineer review + outside-voice review complete; hardened). Phase 1 approved to build; Phase 2 stubbed + documented. `run_code` is operator-opt-in and **off by default**.

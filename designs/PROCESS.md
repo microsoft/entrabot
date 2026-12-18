@@ -56,7 +56,7 @@ the design's **State** line together at each transition;
 
 | State | Meaning |
 |---|---|
-| Under review | The design PR is open and no human has decided. |
+| Under review | The design PR or its review Task is open and no human has decided. |
 | Approved | A human maintainer approved this revision. Implementation has not started. |
 | Being built | Implementation Tasks are open. |
 | Shipped | The Feature's acceptance criteria are met. Use **Partly shipped** when part was built and the rest is not planned. |

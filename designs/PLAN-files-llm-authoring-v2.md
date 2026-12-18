@@ -1,7 +1,8 @@
 # PLAN: LLM-Driven Office-Format Authoring (V2)
 
-> **State:** Draft
-> A stub deferred from the [Files design](PLAN-files-mcp-tools.md), with no tracking issue. The Work IQ Word tools added since do not approve this proposal.
+> **State:** Under review
+> Feature: [#206](https://github.com/microsoft/entrabot/issues/206) | Design Task: [#207](https://github.com/microsoft/entrabot/issues/207) | Owner: Unassigned; brandwe reviews
+> Approval: Pending. A stub deferred from the [Files design](PLAN-files-mcp-tools.md). The Work IQ Word tools added since do not approve this proposal.
 
 > **Status:** STUB — explicitly deferred from V1 per CEO-review D2 (2026-04-30)
 > **Branch:** unscheduled

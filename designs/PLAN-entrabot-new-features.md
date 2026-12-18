@@ -1,7 +1,8 @@
 # PLAN: Entrabot New Features — Master Plan
 
-> **State:** Draft
-> Feature 1 shipped in [#100](https://github.com/microsoft/entrabot/pull/100) ([its design](PLAN-xpia-content-wrapping.md)). Features 2, 3, 4 and 6 are tracked in [#112](https://github.com/microsoft/entrabot/issues/112), [#113](https://github.com/microsoft/entrabot/issues/113), [#114](https://github.com/microsoft/entrabot/issues/114) and [#115](https://github.com/microsoft/entrabot/issues/115); Feature 5 has no issue. None is approved, and the order below is not a schedule.
+> **State:** Under review
+> Features: [#113](https://github.com/microsoft/entrabot/issues/113) (Feature 3) and [#114](https://github.com/microsoft/entrabot/issues/114) (Feature 4) | Design Tasks: [#204](https://github.com/microsoft/entrabot/issues/204) and [#205](https://github.com/microsoft/entrabot/issues/205) | Owner: Unassigned; brandwe reviews
+> Approval: Pending. Feature 1 shipped in [#100](https://github.com/microsoft/entrabot/pull/100) ([its design](PLAN-xpia-content-wrapping.md)). Feature 2 is the [skills layer](PLAN-skills-layer.md). Feature 5 is deferred and has no issue. Feature 6 is the Task [#115](https://github.com/microsoft/entrabot/issues/115), which needs no design review. The order below is not a schedule.
 
 Status: **Draft** — 2026-07-09
 Owner: the sponsor + entrabot agent

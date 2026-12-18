@@ -1,7 +1,8 @@
 # PLAN: SKILL.md Skills Layer
 
-> **State:** Draft
-> Tracked in [#112](https://github.com/microsoft/entrabot/issues/112). Not reviewed or approved.
+> **State:** Under review
+> Feature: [#112](https://github.com/microsoft/entrabot/issues/112) | Design Task: [#203](https://github.com/microsoft/entrabot/issues/203) | Owner: Unassigned; brandwe reviews
+> Approval: Pending. Written 2026-07-09 and not reviewed before now.
 
 Status: **Draft** — 2026-07-09
 Owner: the sponsor + entrabot agent
