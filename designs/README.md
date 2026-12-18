@@ -20,7 +20,7 @@ Under review, approved or being built. An open PR is not approval.
 
 | Design | State | Tracking | Owner | Next decision |
 |---|---|---|---|---|
-| [Headless and cloud operation](https://github.com/microsoft/entrabot/blob/80205dfd089d5bec0e1ad711e608058e02be19f2/designs/headless-cloud-runtime.md) | Under review | [#161](https://github.com/microsoft/entrabot/pull/161) only. No Feature or design Task. | Unassigned (PR author: @brandwe) | Decide whether to proceed with a single-agent container, and choose the runtime, credential and Teams policy integration. #161 adds the file to this folder. When both PRs are merged, link this row to the file itself. |
+| [Headless and cloud operation](198-headless-cloud-runtime.md) | Approved | Feature [#198](https://github.com/microsoft/entrabot/issues/198), design Task [#199](https://github.com/microsoft/entrabot/issues/199), PR [#161](https://github.com/microsoft/entrabot/pull/161) | brandwe | Consult the authors of PR #122, then open implementation Tasks under #198. |
 | [MXC execution containers](DESIGN-mxc-sandbox.md) | Being built | Feature [#84](https://github.com/microsoft/entrabot/issues/84); tasks [#92](https://github.com/microsoft/entrabot/issues/92), [#93](https://github.com/microsoft/entrabot/issues/93), [#94](https://github.com/microsoft/entrabot/issues/94); implementation [#86](https://github.com/microsoft/entrabot/pull/86) | Unassigned (PR author: @brandwe) | Continue or withdraw. #86 has not changed since 2026-07-10 and conflicts with `main`. Its approval predates the workflow. |
 
 Both predate the workflow. Confirm ownership, link the missing Feature and
