@@ -1,5 +1,8 @@
 # PLAN: Entrabot New Features — Master Plan
 
+> **State:** Draft
+> Feature 1 shipped in [#100](https://github.com/microsoft/entrabot/pull/100) ([its design](PLAN-xpia-content-wrapping.md)). Features 2, 3, 4 and 6 are tracked in [#112](https://github.com/microsoft/entrabot/issues/112), [#113](https://github.com/microsoft/entrabot/issues/113), [#114](https://github.com/microsoft/entrabot/issues/114) and [#115](https://github.com/microsoft/entrabot/issues/115); Feature 5 has no issue. None is approved, and the order below is not a schedule.
+
 Status: **Draft** — 2026-07-09
 Owner: the sponsor + entrabot agent
 Purpose: Consolidated planning doc for a batch of new capabilities that harden entrabot's security posture, extend user reach, and unify a growing set of ad-hoc wait/approval patterns behind a single mechanism.
@@ -22,8 +25,8 @@ Six features, grouped by priority.
 
 These have small-to-medium effort, close real gaps we can name today, and unblock nothing downstream (safe to ship first).
 
-- **Feature 1: XPIA content wrapping at the tool boundary** — mechanical injection defense. Full plan: `docs/architecture/PLAN-xpia-content-wrapping.md`.
-- **Feature 2: SKILL.md skills layer with `/skill` invocation** — user- and agent-invocable workflow recipes. Full plan: `docs/architecture/PLAN-skills-layer.md`.
+- **Feature 1: XPIA content wrapping at the tool boundary** — mechanical injection defense. See [security boundaries](../docs/architecture/security-boundaries.md).
+- **Feature 2: SKILL.md skills layer with `/skill` invocation** — user- and agent-invocable workflow recipes. See the [skills proposal](PLAN-skills-layer.md).
 
 ### Strategic Medium-Term Features
 
@@ -55,7 +58,7 @@ Lower priority — either not yet needed or pattern-only steals.
 
 **Rough effort:** small. New module `src/entrabot/security/xpia.py`, ~5 tool-return call-site changes, ~15 tests including escape-on-collision fuzz and idempotency (double-wrap is a no-op).
 
-**Full plan:** `docs/architecture/PLAN-xpia-content-wrapping.md`.
+**Original plan:** [XPIA content wrapping](PLAN-xpia-content-wrapping.md).
 
 ### Feature 2 — SKILL.md skills layer
 
@@ -95,7 +98,7 @@ Scopes: `local` (in `~/.entrabot/skills/`, editable), `bundled` (in-repo `first-
 
 **Rough effort:** small MVP (filesystem-scan + `/`-command in Teams + prompt-append), medium if we add persona-sati integration.
 
-**Full plan:** `docs/architecture/PLAN-skills-layer.md`.
+**Full plan:** [Skills layer](PLAN-skills-layer.md).
 
 ### Feature 3 — Unified `ApprovalBroker` + `ElicitationBroker`
 
@@ -212,14 +215,14 @@ Each feature ships as its own PR against `main`, with plan-doc-first, TDD, and s
 
 - **Skills invocation scope: human-`/`-command only (MVP).** Skills stay body-owned. Persona-sati is not involved in skill routing. Phase 2 (agent-initiated via observe) is deferred until we have enough skills that "which recipe fits?" becomes a real routing question. Rationale: persona-sati routes memories (declarative); skills route procedures (imperative). Different shelves, different lifecycles. Persona-sati's per-tool-call `observe` continues unchanged in MVP — it still routes memories, prediction error, and cautionary flags per turn.
 - **`ApprovalBroker` home: body-owned.** Lives in `src/entrabot/broker.py`. Rationale: (1) approvals are a security mechanism and security is body-owned per the non-overridable rule; (2) MCP `elicitation/create` is a protocol-level concern and the body speaks MCP, not the mind; (3) the body must be able to function on its own including this capability — persona-sati is the mind that helps but does not gate.
-- **XPIA wrap format: XML-ish `<external_content source="..." sender="..." received_at="...">…</external_content>`.** Rationale: LLM inertness prior is strongest for lexical `<tag>…</tag>` boundaries — every RAG framework's system prompt has been training this pattern for years. JSON envelopes ask the model to reason about a flag as a boundary marker, which is a weaker prior. Escape-on-collision handles literal `</external_content>` in bodies. See `PLAN-xpia-content-wrapping.md` for the full design.
+- **XPIA wrap format: XML-ish `<external_content source="..." sender="..." received_at="...">…</external_content>`.** Rationale: LLM inertness prior is strongest for lexical `<tag>…</tag>` boundaries — every RAG framework's system prompt has been training this pattern for years. JSON envelopes ask the model to reason about a flag as a boundary marker, which is a weaker prior. Escape-on-collision handles literal `</external_content>` in bodies. See the original plan linked above.
 
 ## References
 
-- Feature 1 detailed plan: `docs/architecture/PLAN-xpia-content-wrapping.md`
-- Feature 2 detailed plan: `docs/architecture/PLAN-skills-layer.md`
-- Adjacent recent work: `docs/architecture/PLAN-agent-identity-by-upn.md` (Learning #69, shipped 2026-07-09).
+- Feature 1: [Security boundaries](../docs/architecture/security-boundaries.md)
+- Feature 2: [Skills layer](PLAN-skills-layer.md)
+- Adjacent work: [UPN matching](https://github.com/microsoft/entrabot/pull/98) (Learning #69, shipped 2026-07-09).
 - Existing security posture: `prompts/anatomy/security.md`.
 - Existing channel discipline: `prompts/anatomy/channel-discipline.md`.
-- Existing wait pattern (to be unified in Feature 3): Learning #54 in `docs/runbooks/hard-won-learnings.md`.
+- Existing wait pattern (to be unified in Feature 3): Learning #54 in [hard-won learnings](../engineering-history/research/hard-won-learnings.md).
 - Existing untrusted-content precedent: Learning #67 (MCP tool args are attacker-controllable — same principle applies to tool *returns*).

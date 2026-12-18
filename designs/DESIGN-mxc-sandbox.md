@@ -1,9 +1,12 @@
 # DESIGN: MXC Execution-Container Integration (`entrabot/sandbox/`)
 
+> **State:** Being built
+> Feature [#84](https://github.com/microsoft/entrabot/issues/84), tasks [#92](https://github.com/microsoft/entrabot/issues/92), [#93](https://github.com/microsoft/entrabot/issues/93) and [#94](https://github.com/microsoft/entrabot/issues/94), implementation [#86](https://github.com/microsoft/entrabot/pull/86). Phase 1 was approved before the [contributor workflow](PROCESS.md) existed. #86 has not changed since 2026-07-10 and conflicts with `main`, so the owner needs to confirm whether this continues or is withdrawn. It covers the opt-in `run_code` tool, not the [containment launcher](../docs/guides/containment.md) on `main`.
+
 **Date:** 2026-06-08
 **Status:** Planned (engineer review + outside-voice review complete; hardened). Phase 1 approved to build; Phase 2 stubbed + documented. `run_code` is operator-opt-in and **off by default**.
 **Author:** plan-eng-review (engineer review)
-**Research input:** `docs/platform-learnings/mxc-windows-sandbox.md`
+**Research input:** [MXC platform research](../engineering-history/research/mxc-windows-sandbox.md)
 **Supersedes:** the `AppContainer sandbox production implementation` item in `TODOS.md` (the prior CEO-review premise "sandbox co-equal with identity"). MXC's `processcontainer` backend *is* AppContainer/BaseContainer — cross-platform and MS-maintained.
 
 ---

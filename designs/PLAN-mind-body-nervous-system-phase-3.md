@@ -1,6 +1,7 @@
 # Mind-Body Nervous-System Phase 3 Implementation Plan
 
-> **For agentic workers:** REQUIRED SUB-SKILL: Use `superpowers:subagent-driven-development` (recommended) or `superpowers:executing-plans` to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
+> **State:** Draft
+> Not reviewed or approved, and no tracking issue. An experiment in combining the body and mind MCP connections, not the deployed host protocol: see the [host protocol](../docs/clients/persona-sati-host-bootstrap.md) for current behavior. The task steps below predate the [contributor workflow](PROCESS.md) and are not instructions.
 
 **Goal:** Design and build a reusable runtime layer that composes a body MCP server and persona-sati into one coherent agent surface, so host LLMs no longer have to manually coordinate body and mind from prompt instructions alone.
 

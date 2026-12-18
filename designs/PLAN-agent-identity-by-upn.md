@@ -1,6 +1,7 @@
 # PLAN: Identify Self-Authored Messages by UPN, Not Display Name
 
-**Status:** Shipped on `main` (2026-07)
+> **State:** Shipped
+> Landed in [#98](https://github.com/microsoft/entrabot/pull/98). The reasoning is also Learning #69 in the [hard-won learnings](../engineering-history/research/hard-won-learnings.md); the cursor migration is in [migrations and upgrades](../docs/troubleshooting/migrations-and-upgrades.md). The fields below are as first written.
 
 Status: **In progress** — 2026-07-09
 Owner: the sponsor + entrabot agent

@@ -1,5 +1,13 @@
 # ADR-005: Cloud-Hosted Memory via Azure Blob Storage
 
+> **Historical design.** [Current storage](../../docs/architecture/storage-and-memory.md)
+> defaults to local, with Blob opt-in and persona memory owned separately.
+> The retention proposal below is not an operational policy (see [#120](https://github.com/microsoft/entrabot/issues/120)).
+> The draft poller mentioned as "ADR-006" did not take that number; the
+> [actual ADR-006](006-remove-bot-gateway-mode.md) concerns Bot Gateway removal.
+> Phase 6, named in the status line below, is defined in the
+> [persona persistence design](../../designs/persona-persistence.md).
+
 **Date:** 2026-04-17
 **Status:** Accepted (open questions resolved 2026-04-17; **Phases 1, 2, 5, 6a shipped** — Phase 6b next)
 **Deciders:** the user, EntraBot Agent

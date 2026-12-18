@@ -1,9 +1,12 @@
 # PLAN: LLM-Driven Office-Format Authoring (V2)
 
+> **State:** Draft
+> A stub deferred from the [Files design](PLAN-files-mcp-tools.md), with no tracking issue. The Work IQ Word tools added since do not approve this proposal.
+
 > **Status:** STUB — explicitly deferred from V1 per CEO-review D2 (2026-04-30)
 > **Branch:** unscheduled
-> **Companion (V1):** [`docs/architecture/PLAN-files-mcp-tools.md`](./PLAN-files-mcp-tools.md)
-> **Companion (research):** [`docs/platform-learnings/files-graph-api.md`](../platform-learnings/files-graph-api.md)
+> **Companion (V1):** [Files proposal](PLAN-files-mcp-tools.md)
+> **Companion (research):** [Files Graph API](../docs/platform-docs/files-graph-api.md)
 
 ## Problem
 

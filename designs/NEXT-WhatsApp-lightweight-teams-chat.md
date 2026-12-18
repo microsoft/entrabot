@@ -1,9 +1,9 @@
 # NEXT: Lightweight Teams Chat — Multi-Tenant App with Progressive Identity
 
-> **HISTORICAL — landed on `main` (commit `c8ec521`). Kept for design rationale. See [Engineering Status](../project/status.md).**
+> **State:** Partly shipped
+> Delegated sign-in landed in `c8ec521` (2026-04-16): see the [identity and token flow](../docs/architecture/identity-and-token-flow.md) and [delegated authentication](../docs/platform-docs/delegated-auth.md). Background Agent User provisioning and the token swap were not built. [Implementation plan and decisions](PLAN-multi-tenant-lightweight-chat.md).
 
 **Date:** 2026-04-08 (updated 2026-04-09 — architecture debate context added, plan unchanged)
-**Status:** Shipped on `main`; retained as historical design rationale
 **Branch:** `feature/multi-tenant-lightweight-chat`
 **Driver:** PM leadership's request for WhatsApp-like simplicity in Teams; Substrate leadership's standup pushback on heavyweight provisioning
 **Priority:** Moved ahead of Windows isolation work (rescheduled to weekend)

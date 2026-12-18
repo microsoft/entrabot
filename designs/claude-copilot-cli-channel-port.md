@@ -1,5 +1,8 @@
 # Co-Pilot CLI channel-port architecture
 
+> **State:** Partly shipped
+> The core idea shipped in a different form: a sponsor's reply comes back as a blocking tool result (`wait_for_sponsor_dm`, and the automatic wait in `send_teams_message` on hosts without channel push). The `wait_for_inbound_message` tool and inbound queue proposed here were not built. Current behavior: [messaging and delivery](../docs/architecture/messaging-and-delivery.md) and [Copilot CLI](../docs/clients/copilot-cli.md). A competing [durable-inbox proposal](https://github.com/microsoft/entrabot/blob/126eced995c6d372da2fa2967bf06a07a1f2ef3c/engineering-history/plans/openai-copilot-cli-notifications.md) was not adopted.
+
 ## Status
 
 Proposed — 2026-04-24, author: Claude (PM: the user)

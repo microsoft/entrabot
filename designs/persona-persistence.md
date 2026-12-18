@@ -1,5 +1,8 @@
 # Plan: Persona Persistence (Cloud-Backed Claude Code Auto-Memory)
 
+> **State:** Partly shipped
+> This is Phase 6 of [ADR-005](../engineering-history/decisions/005-cloud-hosted-memory.md). Phase 6a shipped (`PersonaBackend`, `scripts/claude_memory_sync.py`); automatic sync was later retired, and phases 6b to 6f were not built here. persona-sati now owns persona memory: see [storage and memory](../docs/architecture/storage-and-memory.md).
+
 **Status:** Proposed (2026-04-17)
 **Author:** EntraBot Agent (in conversation with the user)
 **Relationship to ADR-005:** Extends the cloud-memory backend to cover a *second* memory system that ADR-005 didn't scope. Think of this as ADR-005 Phase 6, or a sibling ADR — the author of this plan is deferring the framing choice to the implementer.

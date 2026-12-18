@@ -1,6 +1,7 @@
 # PLAN: XPIA Content Wrapping at the Tool Boundary
 
-**Status:** Shipped on `main` (2026-07)
+> **State:** Shipped
+> Landed in [#100](https://github.com/microsoft/entrabot/pull/100). Current behavior: [security boundaries](../docs/architecture/security-boundaries.md); see also Learning #70 in the [hard-won learnings](../engineering-history/research/hard-won-learnings.md). The fields below are as first written.
 
 Status: **Draft** — 2026-07-09
 Owner: the sponsor + entrabot agent

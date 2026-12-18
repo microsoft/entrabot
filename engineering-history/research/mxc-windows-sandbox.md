@@ -160,5 +160,5 @@ This slots naturally next to the existing **AppContainer sandbox spike** already
 - `github.com/microsoft/mxc` — OSS repo (README, `docs/schema.md`, `docs/macos-support/seatbelt-backend.md`, `docs/sandbox-policy/v1/policy.md`, `sdk/README.md`). Primary source.
 - `@microsoft/mxc-sdk` on npm — TypeScript SDK, v0.6.1, MIT.
 - Windows Developer Blog, *"Windows platform security for AI agents"* (2026-06-02) — the Build 2026 announcement + vision layer (process/session/micro-VM/WSL/Windows-365 spectrum; Entra/Intune binding; partner quotes).
-- `docs/platform-learnings/microsoft-agent-365.md` — the identity/governance plane MXC plugs into.
-- `docs/platform-learnings/platform-macos.md` — entrabot's existing macOS Keychain / Seatbelt-adjacent notes.
+- [Microsoft Agent 365](../../docs/platform-docs/microsoft-agent-365.md) — the identity/governance plane MXC plugs into.
+- [macOS](../../docs/platform-docs/platform-macos.md) — entrabot's existing macOS Keychain / Seatbelt-adjacent notes.

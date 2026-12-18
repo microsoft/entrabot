@@ -1,5 +1,8 @@
 # Plan: Windows Port (host-agnostic, lean scope)
 
+> **State:** Shipped
+> The decision numbers used below (D7, D9, D11, D13) are cited by [ADR-003](../engineering-history/decisions/003-certificate-auth-over-client-secrets.md), `scripts/rotate_cert_windows.py` and `tests/test_deploy_rollback.py`. Setup later became a wizard shared by all three systems ([#149](https://github.com/microsoft/entrabot/pull/149), [#151](https://github.com/microsoft/entrabot/pull/151)). Current behavior: [Windows and platforms](../docs/architecture/windows-and-platforms.md).
+
 > **Status: Shipped.** Windows setup, status, teardown, CNG signing, and certificate rotation are on `main`. This file is retained as the implementation design record; future-tense statements below describe the pre-implementation state.
 
 > Consolidates `docs/architecture/next-windows-dev-environment.md`

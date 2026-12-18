@@ -11,7 +11,7 @@ Tests cover:
 - filter_human_messages with sent_message_ids and [EntraBot] prefix
 
 The four persona-sati instruction-loading cases are documented in
-``engineering-history/architecture/DESIGN-persona-sati-integration.md``.
+``designs/DESIGN-persona-sati-integration.md``.
 """
 
 from __future__ import annotations
@@ -217,7 +217,7 @@ class TestLoadAgentInstructions:
 # ---------------------------------------------------------------------------
 class TestLoadAgentInstructionsPersonaSati:
     """Covers the four persona-sati instruction-loading cases documented in
-    ``engineering-history/architecture/DESIGN-persona-sati-integration.md``.
+    ``designs/DESIGN-persona-sati-integration.md``.
 
     _load_agent_instructions() should:
       - return the local fallback when the persona-sati env vars are absent,
