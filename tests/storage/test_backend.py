@@ -17,10 +17,13 @@ from __future__ import annotations
 
 import contextlib
 import errno
+import multiprocessing
 import os
+import queue
 import stat
 import sys
 import threading
+import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
@@ -33,6 +36,7 @@ from entrabot.storage.backend import (
     MemoryBackend,
     get_backend,
 )
+from tests.fake_msvcrt import FakeMsvcrt
 
 
 def _fail_after_exclusive_create(monkeypatch: pytest.MonkeyPatch, fail_on: str) -> None:
@@ -1029,3 +1033,140 @@ def test_local_backend_is_utf8_and_byte_exact_on_real_windows(tmp_path: Path) ->
     assert b.read_text("summaries/day.html") == _NON_ASCII + "🎯\n"
     assert (tmp_path / "summaries" / "day.html").read_bytes() == (_NON_ASCII + "🎯\n").encode()
     assert (tmp_path / "created.txt").read_bytes() == b"one\ntwo\n"
+
+
+# ---------------------------------------------------------------------------
+# LocalBackend.exclusive_key_lock
+# ---------------------------------------------------------------------------
+
+_LOCK_KEY = "daily_summary/claims/2026-04-16.json"
+
+
+def _take_key_lock_in_child(root: str, key: str, about_to_lock, results) -> None:
+    """In a child process: take the key lock and say so, or report why it could not."""
+    try:
+        backend = LocalBackend(Path(root))
+        about_to_lock.set()
+        with backend.exclusive_key_lock(key):
+            results.put("entered")
+    except BaseException as exc:
+        results.put(f"{type(exc).__name__}: {exc}")
+        raise
+
+
+@pytest.fixture
+def fake_windows_locks(monkeypatch: pytest.MonkeyPatch) -> FakeMsvcrt:
+    """Send the key lock down its Windows branch, against a stand-in ``msvcrt``."""
+    fake = FakeMsvcrt()
+    monkeypatch.setitem(sys.modules, "msvcrt", fake)
+    monkeypatch.setattr(backend_module.sys, "platform", "win32")
+    monkeypatch.setattr(backend_module, "_KEY_LOCK_RETRY_SECONDS", 0.001)
+    return fake
+
+
+class TestLocalBackendKeyLock:
+    """The lock that makes a read, compare and write on one key safe between processes.
+
+    On Windows a byte-range lock is mandatory: no other process can read or write the
+    locked byte. The lock used to read the first byte of its lock file before locking it,
+    so a process that arrived while the lock was held crashed with ``PermissionError``
+    instead of waiting. Two servers claiming the same daily summary hit exactly that.
+    """
+
+    def test_a_second_process_waits_for_a_held_lock(self, tmp_path: Path) -> None:
+        """Runs against the real lock of whichever system this is."""
+        ctx = multiprocessing.get_context("spawn")
+        about_to_lock = ctx.Event()
+        results = ctx.Queue()
+        child = ctx.Process(
+            target=_take_key_lock_in_child,
+            args=(str(tmp_path), _LOCK_KEY, about_to_lock, results),
+        )
+        backend = LocalBackend(tmp_path)
+        try:
+            with backend.exclusive_key_lock(_LOCK_KEY):
+                child.start()
+                assert about_to_lock.wait(timeout=120), "the child process never started"
+                try:
+                    early = results.get(timeout=1.0)
+                except queue.Empty:
+                    early = None
+                assert early is None, f"the child did not wait for the held lock: {early}"
+            assert results.get(timeout=60) == "entered"
+            child.join(timeout=60)
+            assert child.exitcode == 0
+        finally:
+            if child.is_alive():
+                child.kill()
+                child.join()
+
+    def test_windows_waits_until_the_holder_lets_go(
+        self, tmp_path: Path, fake_windows_locks: FakeMsvcrt
+    ) -> None:
+        fake = fake_windows_locks
+        backend = LocalBackend(tmp_path)
+        lock_path = backend._key_lock_path(_LOCK_KEY)
+        lock_path.parent.mkdir(parents=True, exist_ok=True)
+        holder = os.open(lock_path, os.O_RDWR | os.O_CREAT)
+        fake.locking(holder, fake.LK_NBLCK, 1)  # as if another process held the lock
+        order: list[str] = []
+
+        def let_go_after_two_refusals() -> None:
+            deadline = time.monotonic() + 5
+            while len(fake.calls) < 3 and time.monotonic() < deadline:
+                time.sleep(0.001)
+            order.append("released")
+            fake.locking(holder, fake.LK_UNLCK, 1)
+
+        releaser = threading.Thread(target=let_go_after_two_refusals)
+        releaser.start()
+        try:
+            with backend.exclusive_key_lock(_LOCK_KEY):
+                order.append("entered")
+        finally:
+            releaser.join()
+            os.close(holder)
+
+        assert order == ["released", "entered"]
+        assert fake.held == {}, "the lock must be released on the way out"
+
+    def test_windows_leaves_the_lock_file_empty(
+        self, tmp_path: Path, fake_windows_locks: FakeMsvcrt
+    ) -> None:
+        """A byte another process has locked can be neither read nor written, so do neither."""
+        backend = LocalBackend(tmp_path)
+
+        with backend.exclusive_key_lock(_LOCK_KEY):
+            pass
+
+        assert fake_windows_locks.calls, "the Windows lock was never taken"
+        assert backend._key_lock_path(_LOCK_KEY).stat().st_size == 0
+
+    def test_windows_raises_any_other_lock_failure_and_does_not_retry_it(
+        self, tmp_path: Path, fake_windows_locks: FakeMsvcrt
+    ) -> None:
+        """Only "held by someone else" means wait. Anything else would wait for ever."""
+        fake = fake_windows_locks
+        backend = LocalBackend(tmp_path)
+        fake.fail_with = errno.EBADF
+
+        with pytest.raises(OSError) as excinfo, backend.exclusive_key_lock(_LOCK_KEY):
+            pytest.fail("entered without the lock")
+
+        assert excinfo.value.errno == errno.EBADF
+        assert len(fake.calls) == 1
+        fake.fail_with = None
+        with backend.exclusive_key_lock(_LOCK_KEY):  # the failed attempt left nothing held
+            pass
+
+    def test_windows_releases_the_lock_when_the_work_inside_fails(
+        self, tmp_path: Path, fake_windows_locks: FakeMsvcrt
+    ) -> None:
+        fake = fake_windows_locks
+        backend = LocalBackend(tmp_path)
+
+        with pytest.raises(RuntimeError), backend.exclusive_key_lock(_LOCK_KEY):
+            raise RuntimeError("the claim failed")
+
+        assert [mode for _, mode, _ in fake.calls] == [fake.LK_NBLCK, fake.LK_UNLCK]
+        assert fake.held == {}
