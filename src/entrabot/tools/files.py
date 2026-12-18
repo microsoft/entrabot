@@ -119,13 +119,21 @@ class SharePointTarget:
 
 @dataclass(frozen=True)
 class SharePermission:
-    """Result of ``share_file`` — permission metadata for V1.1 revocation."""
+    """Result of ``share_file`` — keep permission_id for unshare_file."""
 
     permission_id: str
     role: ShareRole
     recipient_email: str
     web_url: str | None = None
     expiration_at: str | None = None
+
+
+@dataclass(frozen=True)
+class UnshareResult:
+    """Only report the outcome and a stable reason, never directory or Graph details."""
+
+    status: Literal["revoked", "already_absent", "denied", "failed"]
+    error_type: str | None = None
 
 
 @dataclass(frozen=True)
@@ -1711,6 +1719,60 @@ async def _get_sponsor_allowlist() -> set[str]:
     return canonical
 
 
+async def _authorize_file_sharing(requester_email: str, chat_id: str, audit_metadata: dict) -> None:
+    """Check the sponsor, active channel and membership for both sharing operations."""
+    # Gate 1: requester must be in the static sponsor allowlist.
+    sponsors = await _get_sponsor_records()
+    requester_lower = requester_email.strip().lower()
+    matched_sponsor = next(
+        (
+            s
+            for s in sponsors
+            if any(email.lower() == requester_lower for email in s.email_identifiers())
+        ),
+        None,
+    )
+    if matched_sponsor is None or not matched_sponsor.user_id:
+        raise RequesterNotSponsorError(requester=requester_email)
+
+    # Gate 3 (authorization fix): matched sponsor must be actively engaged in
+    # the cited chat — the server must have successfully pushed a
+    # recent (within TTL) inbound message from this sponsor in this
+    # chat. Defends Chain A confused-deputy: attacker in chat A
+    # cannot get the agent to share a file in chat B's authority
+    # context even when the sponsor is a genuine member of B.
+    # See engineering-history/research/hard-won-learnings.md Learning #67.
+    from entrabot.identity.active_channel import get_bindings
+
+    binding = get_bindings().lookup(matched_sponsor.user_id)
+    if binding is None:
+        raise NoActiveSponsorChannelError(
+            sponsor_user_id=matched_sponsor.user_id,
+            chat_id=chat_id,
+        )
+    # Surface the bound chat in the audit metadata for forensic
+    # visibility on the success path. (Failure path: the raised
+    # exception's repr already includes both chat_ids.)
+    audit_metadata["bound_chat_id"] = binding.chat_id
+    if binding.chat_id != chat_id:
+        raise SponsorChannelMismatchError(
+            sponsor_user_id=matched_sponsor.user_id,
+            supplied_chat_id=chat_id,
+            bound_chat_id=binding.chat_id,
+        )
+
+    # Gate 2 (defense-in-depth): matched sponsor must be a member of the cited chat.
+    import asyncio
+
+    from entrabot.config import get_config
+    from entrabot.identity.sponsors import fetch_chat_members
+
+    members = await asyncio.to_thread(fetch_chat_members, get_config(), chat_id)
+    matched_user_id = matched_sponsor.user_id.lower()
+    if not any((m.get("user_id") or "").strip().lower() == matched_user_id for m in members):
+        raise RequesterNotInChatError(requester=requester_email, chat_id=chat_id)
+
+
 async def share_file(
     file_ref: FileRef,
     recipient_email: str,
@@ -1811,58 +1873,7 @@ async def share_file(
         resource,
         metadata=audit_metadata,
     ):
-        # Gate 1: requester must be in the static sponsor allowlist.
-        sponsors = await _get_sponsor_records()
-        requester_lower = requester_email.strip().lower()
-        matched_sponsor = next(
-            (
-                s
-                for s in sponsors
-                if any(email.lower() == requester_lower for email in s.email_identifiers())
-            ),
-            None,
-        )
-        if matched_sponsor is None or not matched_sponsor.user_id:
-            raise RequesterNotSponsorError(requester=requester_email)
-
-        # Gate 3 (authorization fix): matched sponsor must be actively engaged in
-        # the cited chat — the server must have successfully pushed a
-        # recent (within TTL) inbound message from this sponsor in this
-        # chat. Defends Chain A confused-deputy: attacker in chat A
-        # cannot get the agent to share a file in chat B's authority
-        # context even when the sponsor is a genuine member of B.
-        # See engineering-history/research/hard-won-learnings.md Learning #67.
-        from entrabot.identity.active_channel import get_bindings
-
-        binding = get_bindings().lookup(matched_sponsor.user_id)
-        if binding is None:
-            raise NoActiveSponsorChannelError(
-                sponsor_user_id=matched_sponsor.user_id,
-                chat_id=chat_id,
-            )
-        # Surface the bound chat in the audit metadata for forensic
-        # visibility on the success path. (Failure path: the raised
-        # exception's repr already includes both chat_ids.)
-        audit_metadata["bound_chat_id"] = binding.chat_id
-        if binding.chat_id != chat_id:
-            raise SponsorChannelMismatchError(
-                sponsor_user_id=matched_sponsor.user_id,
-                supplied_chat_id=chat_id,
-                bound_chat_id=binding.chat_id,
-            )
-
-        # Gate 2 (defense-in-depth): matched sponsor must be a member of the cited chat.
-        import asyncio
-
-        from entrabot.config import get_config
-        from entrabot.identity.sponsors import fetch_chat_members
-
-        members = await asyncio.to_thread(fetch_chat_members, get_config(), chat_id)
-        matched_user_id = matched_sponsor.user_id.lower()
-        if not any(
-            (m.get("user_id") or "").strip().lower() == matched_user_id for m in members
-        ):
-            raise RequesterNotInChatError(requester=requester_email, chat_id=chat_id)
+        await _authorize_file_sharing(requester_email, chat_id, audit_metadata)
 
         request_url = f"{GRAPH_V1_HOST}/drives/{file_ref.drive_id}/items/{file_ref.item_id}/invite"
 
@@ -1914,6 +1925,67 @@ async def share_file(
             raise GraphFilesError(500, "No permission returned from invite endpoint")
 
 
+async def unshare_file(
+    drive_id: str,
+    item_id: str,
+    permission_id: str,
+    *,
+    requester_email: str,
+    chat_id: str,
+    token: str,
+    transport: httpx.AsyncBaseTransport | None = None,
+) -> UnshareResult:
+    """Remove a single known sharing permission without enumerating other grants."""
+    if not token or not requester_email.strip() or not chat_id.strip():
+        return UnshareResult("failed", "InvalidInput")
+    for value in (drive_id, item_id, permission_id):
+        if not value or value in {".", ".."} or re.search(r"[\s/\\?#]", value):
+            return UnshareResult("failed", "InvalidInput")
+
+    metadata = {
+        "permission_id": permission_id,
+        "requester_email": requester_email,
+        "chat_id": chat_id,
+    }
+    try:
+        async with _audit_graph_call("unshare_file", f"{drive_id}:{item_id}", metadata=metadata):
+            await _authorize_file_sharing(requester_email, chat_id, metadata)
+            item = _graph_item_url(drive_id, item_id)
+            async with _client(transport, allow_5xx_retry=False) as client:
+                await _enforce_item_site(client, drive_id=drive_id, item_id=item_id, token=token)
+                response = await client.delete(
+                    f"{item}/permissions/{quote(permission_id, safe='')}", headers=_bearer(token)
+                )
+            if response.status_code == 401:
+                raise TokenExpiredError("Agent User token expired during file revocation")
+            if response.status_code not in (204, 404):
+                raise GraphFilesError(response.status_code, "Permission removal failed")
+            result = UnshareResult("revoked" if response.status_code == 204 else "already_absent")
+            metadata["result"] = result.status
+            return result
+    except (
+        RequesterNotSponsorError,
+        NoActiveSponsorChannelError,
+        SponsorChannelMismatchError,
+        RequesterNotInChatError,
+        SiteNotAllowedError,
+    ):
+        return UnshareResult("denied", "PermissionDenied")
+    except GraphFilesError as exc:
+        if exc.status_code == 403:
+            return UnshareResult("denied", "PermissionDenied")
+        if exc.status_code == 429:
+            return UnshareResult("failed", "Throttled")
+        return UnshareResult("failed", "GraphFilesError")
+    except httpx.HTTPError:
+        return UnshareResult("failed", "GraphFilesError")
+    except TokenExpiredError:
+        raise  # The MCP layer refreshes once, repeating the audit and all checks.
+    except Exception:
+        # Fail closed on audit or sponsor lookup errors. Never return their message.
+        return UnshareResult("failed", "UnshareFailed")
+
+
 __all__ = [
     "GRAPH_V1_HOST",
     "GRAPH_BETA_HOST",
@@ -1923,6 +1995,7 @@ __all__ = [
     "OneDriveTarget",
     "SharePointTarget",
     "SharePermission",
+    "UnshareResult",
     "FileRef",
     "FileSummary",
     "RecentFilesPage",
@@ -1939,4 +2012,5 @@ __all__ = [
     "write_text_file",
     "upload_file",
     "share_file",
+    "unshare_file",
 ]

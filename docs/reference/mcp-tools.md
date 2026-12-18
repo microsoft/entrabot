@@ -471,6 +471,33 @@ Share a file via Graph `/invite`. **The requester is sponsor-gated; the recipien
 
 Both `requester_email` and `chat_id` are required parameters — there is no no-chat bypass. `recipient_email` must pass the recipient policy: a sponsor, a member of the requesting chat, someone in the agent's home tenant, or an address or domain listed in `ENTRABOT_OUTBOUND_ALLOW`; anyone else is refused with a `denied` audit event and no Graph call. `role` is `read` or `write`. SharePoint files are also checked against the site denylist (`SiteNotAllowedError`); other Graph failures surface as `GraphFilesError`.
 
+### `unshare_file`
+
+```python
+async def unshare_file(
+    drive_id: str,
+    item_id: str,
+    permission_id: str,
+    requester_email: str,
+    chat_id: str,
+) -> str
+```
+
+Revoke one known permission returned by [`share_file`](#share_file).
+Only an Agent User session can do this. Delegated sessions are refused. A pending
+`files.unshare_file` audit event records the drive, item, permission, requester
+and initiating chat before the sponsor, active-channel and membership checks.
+When a site denylist is configured, Graph must confirm the item's site first.
+The tool never lists permissions.
+
+The JSON result has a `status` field. A successful deletion returns `revoked`.
+A DELETE returning 404 gives `already_absent`, including for a mistyped ID.
+That outcome cannot establish whether the permission previously existed.
+A policy refusal or HTTP 403 returns `denied`. Other failures return `failed`.
+Both include a stable `error_type` without directory details or service messages.
+An exhausted rate limit returns `Throttled`. If a response or final audit write
+fails, verify the outcome before retrying with the same IDs.
+
 ## Agent 365 Work IQ
 
 A separate provider boundary — catalog, manifest, token acquisition, and an MCP client (`src/entrabot/a365/`) — used where direct Graph doesn't cover the capability, primarily Word document UI comments. See [Microsoft Agent 365](../platform-docs/microsoft-agent-365.md) and the [Files and Agent 365 Work IQ guide](../guides/files-and-work-iq.md).

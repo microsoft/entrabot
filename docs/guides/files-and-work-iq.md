@@ -17,6 +17,11 @@ provider. This guide covers what each one does and when to reach for which.
   files.
 - Sharing a file, provided the requester is an Agent Identity sponsor and a
   member of the initiating chat; the recipient must be a sponsor, a member of the requesting chat, someone in the agent's home tenant, or an address or domain listed in `ENTRABOT_OUTBOUND_ALLOW`.
+- Revoking a single direct share. Save the `permission_id` from `share_file`.
+  Ask the sponsor to confirm the revocation in the active Teams chat, then
+  call [`unshare_file`](../reference/mcp-tools.md#unshare_file) with that ID,
+  the same drive and item, the sponsor's email and the initiating chat ID.
+  Other grants, including inherited access, may still allow the person to read the file.
 - Adding legacy Graph comments on SharePoint `.docx`/`.xlsx` files (no
   read/list operation — see Work IQ Word for reading comments).
 

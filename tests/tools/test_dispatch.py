@@ -33,6 +33,7 @@ class TestWriteShapedToolNameRecognizer:
             "delete_teams_message",
             "upload_file",
             "share_file",
+            "unshare_file",
             "resolve_promise",
             "resolve_placeholder",
             "resolve_file_url",
