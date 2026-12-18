@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import errno
 import hashlib
 import logging
 import os
@@ -59,6 +60,45 @@ logger = logging.getLogger("entrabot.storage.backend")
 _LOCAL_WRITE_LOCK = threading.Lock()
 _LOCAL_KEY_LOCKS: dict[str, threading.Lock] = {}
 _LOCAL_KEY_LOCKS_GUARD = threading.Lock()
+_KEY_LOCK_RETRY_SECONDS = 0.05
+
+
+def _lock_file_exclusively(fd: int) -> None:
+    """Wait until this process holds the exclusive lock on *fd*."""
+    if sys.platform == "win32":
+        import msvcrt
+
+        # A byte-range lock on the first byte. Windows enforces it: while one process holds
+        # it, no other can read or write that byte, so the file is never read or written
+        # and stays empty (a range past the end of a file can be locked). LK_LOCK is not
+        # used to wait: it sleeps a second between tries and gives up after ten.
+        while True:
+            os.lseek(fd, 0, os.SEEK_SET)
+            try:
+                msvcrt.locking(fd, msvcrt.LK_NBLCK, 1)
+                return
+            except OSError as exc:
+                # EACCES is "locked by another process"; EDEADLK is what the blocking
+                # modes raise for the same thing. Anything else is a real failure.
+                if exc.errno not in (errno.EACCES, errno.EDEADLK):
+                    raise
+            time.sleep(_KEY_LOCK_RETRY_SECONDS)
+
+    import fcntl
+
+    fcntl.flock(fd, fcntl.LOCK_EX)
+
+
+def _unlock_file(fd: int) -> None:
+    if sys.platform == "win32":
+        import msvcrt
+
+        os.lseek(fd, 0, os.SEEK_SET)  # unlock the byte that was locked
+        msvcrt.locking(fd, msvcrt.LK_UNLCK, 1)
+    else:
+        import fcntl
+
+        fcntl.flock(fd, fcntl.LOCK_UN)
 
 
 def _thread_key_lock(key: str) -> threading.Lock:
@@ -308,41 +348,24 @@ class LocalBackend:
         content = p.read_text(encoding=TEXT_ENCODING)
         return content, _content_etag(content)
 
+    def _key_lock_path(self, key: str) -> Path:
+        name = hashlib.sha256(key.encode("utf-8")).hexdigest()
+        return self._root / ".entrabot-locks" / f"{name}.lock"
+
     @contextmanager
     def exclusive_key_lock(self, key: str):
         """Hold a per-key process and thread lock around CAS sequences."""
         thread_lock = _thread_key_lock(key)
         thread_lock.acquire()
         try:
-            lock_dir = self._root / ".entrabot-locks"
-            lock_dir.mkdir(parents=True, exist_ok=True)
-            lock_path = lock_dir / f"{hashlib.sha256(key.encode('utf-8')).hexdigest()}.lock"
+            lock_path = self._key_lock_path(key)
+            lock_path.parent.mkdir(parents=True, exist_ok=True)
             with open(lock_path, "a+b") as lock_file:
-                if os.name == "nt":
-                    import msvcrt
-
-                    lock_file.seek(0)
-                    if lock_file.read(1) == b"":
-                        lock_file.write(b"\0")
-                        lock_file.flush()
-                    lock_file.seek(0)
-                    msvcrt.locking(lock_file.fileno(), msvcrt.LK_LOCK, 1)
-                else:
-                    import fcntl
-
-                    fcntl.flock(lock_file.fileno(), fcntl.LOCK_EX)
+                _lock_file_exclusively(lock_file.fileno())
                 try:
                     yield
                 finally:
-                    if os.name == "nt":
-                        import msvcrt
-
-                        lock_file.seek(0)
-                        msvcrt.locking(lock_file.fileno(), msvcrt.LK_UNLCK, 1)
-                    else:
-                        import fcntl
-
-                        fcntl.flock(lock_file.fileno(), fcntl.LOCK_UN)
+                    _unlock_file(lock_file.fileno())
         finally:
             thread_lock.release()
 
