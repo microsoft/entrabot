@@ -22,23 +22,20 @@ Under review, approved or being built. An open PR is not approval.
 |---|---|---|---|---|
 | [Foundry Autopilot identity proof](200-foundry-autopilot.md) | Under review | Feature [#200](https://github.com/microsoft/entrabot/issues/200), design Task [#201](https://github.com/microsoft/entrabot/issues/201), PR [#210](https://github.com/microsoft/entrabot/pull/210) | brandwe | Decide whether to pursue a single-hire proof after the first headless slice runs. Any earlier SDK exception needs an explicit human decision. |
 | [Headless and cloud operation](198-headless-cloud-runtime.md) | Approved | Feature [#198](https://github.com/microsoft/entrabot/issues/198), design Task [#199](https://github.com/microsoft/entrabot/issues/199), PR [#161](https://github.com/microsoft/entrabot/pull/161) | brandwe | Consult the authors of PR #122, then open implementation Tasks under #198. |
-| [MXC execution containers](DESIGN-mxc-sandbox.md) | Being built | Feature [#84](https://github.com/microsoft/entrabot/issues/84); tasks [#92](https://github.com/microsoft/entrabot/issues/92), [#93](https://github.com/microsoft/entrabot/issues/93), [#94](https://github.com/microsoft/entrabot/issues/94); implementation [#86](https://github.com/microsoft/entrabot/pull/86) | Unassigned (PR author: @brandwe) | Continue or withdraw. #86 has not changed since 2026-07-10 and conflicts with `main`. Its approval predates the workflow. |
+| [MXC execution containers](DESIGN-mxc-sandbox.md) | Under review | Feature [#84](https://github.com/microsoft/entrabot/issues/84), design Task [#202](https://github.com/microsoft/entrabot/issues/202); tasks [#92](https://github.com/microsoft/entrabot/issues/92), [#93](https://github.com/microsoft/entrabot/issues/93), [#94](https://github.com/microsoft/entrabot/issues/94); implementation [#86](https://github.com/microsoft/entrabot/pull/86) | brandwe | Continue or withdraw the `run_code` tool. If it continues, revise the design for the `sandbox` package now on `main`, and decide what happens to #86. |
+| [New features comparison](PLAN-entrabot-new-features.md) | Under review | Features [#113](https://github.com/microsoft/entrabot/issues/113) and [#114](https://github.com/microsoft/entrabot/issues/114), design Tasks [#204](https://github.com/microsoft/entrabot/issues/204) and [#205](https://github.com/microsoft/entrabot/issues/205); Task [#115](https://github.com/microsoft/entrabot/issues/115) | Unassigned; brandwe reviews | For the approval broker and the permission rules: proceed or not, and whether each needs its own design. Sandboxed third-party MCP servers are deferred, with no issue. |
+| [Skills layer](PLAN-skills-layer.md) | Under review | Feature [#112](https://github.com/microsoft/entrabot/issues/112), design Task [#203](https://github.com/microsoft/entrabot/issues/203) | Unassigned; brandwe reviews | Proceed or not, and whether skills belong in the body, the harness or both. |
+| [Office-format authoring](PLAN-files-llm-authoring-v2.md) | Under review | Feature [#206](https://github.com/microsoft/entrabot/issues/206), design Task [#207](https://github.com/microsoft/entrabot/issues/207) | Unassigned; brandwe reviews | Whether the gap is still real now that the Work IQ tools create Word and Excel files. The stub needs a full design before any code. |
+| [Mind and body broker, phase 3](PLAN-mind-body-nervous-system-phase-3.md) | Under review | Feature [#208](https://github.com/microsoft/entrabot/issues/208), design Task [#209](https://github.com/microsoft/entrabot/issues/209) | Unassigned; brandwe reviews | Whether a broker still makes sense beside the harness and the efferent-copy dispatch. It is a task plan and needs a design first. |
 
-The headless and MXC designs predate the workflow. Confirm ownership, link
-any missing issues and record any outstanding human decisions before continuing
-implementation.
+Designs under review await a human decision. Each design review Task lists
+the questions to answer and what has changed since the design was written.
+An agent cannot approve a design.
 
 ## Proposed, not yet reviewed
 
-Drafts written before the workflow. None is approved. Each needs a Feature, a
-design review Task and a human decision before work starts.
-
-| Design | Tracking | What it proposes |
-|---|---|---|
-| [New features comparison](PLAN-entrabot-new-features.md) | [#113](https://github.com/microsoft/entrabot/issues/113), [#114](https://github.com/microsoft/entrabot/issues/114), [#115](https://github.com/microsoft/entrabot/issues/115) | Six features compared. The first shipped (see External-content wrapping below). Still proposed: an approval broker, declarative permission rules, sandboxed third-party MCP servers (no issue) and threat-model tests for security gates. The order in it is not a schedule. |
-| [Skills layer](PLAN-skills-layer.md) | [#112](https://github.com/microsoft/entrabot/issues/112) | Workflow recipes in `SKILL.md` files, owned by the body. |
-| [Office-format authoring](PLAN-files-llm-authoring-v2.md) | None | A stub deferred from the Files tools: building Word, Excel and PowerPoint files from agent-written content. |
-| [Mind and body broker, phase 3](PLAN-mind-body-nervous-system-phase-3.md) | None | An experiment in one runtime layer over the body and persona-sati MCP connections. |
+None. Every earlier draft now has a Feature and a design review Task, and is listed
+above as Under review.
 
 ## Shipped
 
