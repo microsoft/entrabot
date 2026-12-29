@@ -46,8 +46,8 @@ from urllib.parse import quote, urlparse
 
 import httpx
 
+from entrabot.errors import FileNotFoundError as GraphFileNotFoundError
 from entrabot.errors import (
-    FileNotFoundError,
     FileTooLargeError,
     GraphFilesError,
     InvalidWorkbookRangeError,
@@ -558,7 +558,7 @@ def _raise_for_files_error(resp: httpx.Response, *, target: str, scope: str) -> 
             "Agent User token expired during Files Graph call — re-acquire via three-hop flow"
         )
     if status == 404:
-        raise FileNotFoundError(target)
+        raise GraphFileNotFoundError(target)
     if status == 403:
         raise MissingPermissionError(scope)
     try:
@@ -589,7 +589,7 @@ async def resolve_file_url(
 
     Errors:
     - ``UrlNotResolvableError`` — empty / malformed URL
-    - ``FileNotFoundError`` — Graph 404
+    - ``entrabot.errors.FileNotFoundError`` — Graph 404
     - ``SiteNotAllowedError`` — resolved site is in the operator denylist
     - ``MissingPermissionError`` — Graph 403
     """
