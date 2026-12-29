@@ -21,7 +21,6 @@ import httpx
 import pytest
 import respx
 
-from entrabot.errors import FileNotFoundError as FilesFileNotFoundError
 from entrabot.errors import (
     FileTooLargeError,
     GraphFilesError,
@@ -32,6 +31,7 @@ from entrabot.errors import (
     UnsupportedReadFormatError,
     UrlNotResolvableError,
 )
+from entrabot.tools import files
 from entrabot.tools.files import (
     GRAPH_BETA_HOST,
     GRAPH_V1_HOST,
@@ -187,8 +187,10 @@ class TestResolveFileUrl:
         respx.get(url__regex=r".*/shares/.*/driveItem").mock(
             return_value=httpx.Response(404, json={"error": {"message": "not found"}})
         )
-        with pytest.raises(FilesFileNotFoundError):
+        with pytest.raises(files.GraphFileNotFoundError) as exc_info:
             await resolve_file_url(url, token=TOKEN, transport=httpx.AsyncHTTPTransport())
+        assert exc_info.value.target == url
+        assert not isinstance(exc_info.value, FileNotFoundError)
 
     @pytest.mark.asyncio
     @respx.mock
